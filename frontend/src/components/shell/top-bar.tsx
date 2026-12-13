@@ -37,7 +37,7 @@ export function TopBar({ onSearch }: { onSearch: () => void }) {
       <IconButton title="Notifications">
         <Bell />
       </IconButton>
-      <span className="grid size-8 place-items-center rounded-full bg-accent-soft text-xs font-bold text-accent">HR</span>
+      <span className="grid size-8 place-items-center rounded-full bg-accent-soft text-xs font-bold text-accent">AK</span>
     </header>
   )
 }
