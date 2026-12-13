@@ -1,0 +1,17 @@
+{
+  "name": "syncone",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SyncOne",
+  "scripts": {
+    "dev": "pnpm --filter @syncone/frontend dev",
+    "build": "pnpm --filter @syncone/frontend build",
+    "typecheck": "pnpm --filter @syncone/frontend typecheck",
+    "test": "pnpm --filter @syncone/frontend test",
+    "db:setup": "pnpm --filter @syncone/frontend db:setup"
+  },
+  "keywords": [],
+  "author": "Harsh Raj Sahu",
+  "license": "ISC",
+  "packageManager": "pnpm@10.28.1"
+}

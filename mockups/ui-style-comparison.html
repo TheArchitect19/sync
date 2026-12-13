@@ -1,0 +1,582 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SyncOne UI Styles</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Roboto:wght@400;500;700&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #e9ebee; font-family: Arial, Helvetica, sans-serif; color: #222; }
+  button { font: inherit; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  [hidden] { display: none !important; }
+  table { border-collapse: collapse; width: 100%; }
+  .r { text-align: right; } .c { text-align: center; }
+  .sub { color: #6a6d70; font-size: 12.5px; }
+  .warn { color: #c0392b; }
+  .sp { flex: 1; }
+
+  /* ---------- Preview switcher (not part of any UI) ---------- */
+  .switcher { display: flex; align-items: center; gap: 12px 16px; padding: 8px 16px; background: #111; color: #ddd; font-size: 13px; flex-wrap: wrap; }
+  .switcher b { color: #fff; }
+  .seg { display: inline-flex; border: 1px solid #555; border-radius: 6px; overflow: hidden; flex-wrap: wrap; }
+  .seg button { background: transparent; color: #ccc; border: 0; padding: 6px 12px; }
+  .seg button.on { background: #fff; color: #111; font-weight: 600; }
+  .note { color: #a8a8a8; flex: 1; min-width: 260px; }
+  .note b { color: #ffd479; }
+
+  .mock { height: calc(100vh - 48px); min-height: 640px; display: flex; flex-direction: column; overflow: hidden; }
+  .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); padding: 10px 18px; border-radius: 6px; font-size: 13px; background: #2b2b2b; color: #fff; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+  .toast.show { opacity: 1; }
+
+  /* shared bits */
+  .mw { position: relative; display: inline-block; }
+  .dd { position: absolute; top: calc(100% + 4px); left: 0; background: #fff; color: #222; border: 1px solid #bbb; box-shadow: 2px 4px 12px #0003; z-index: 5; min-width: 240px; padding: 4px 0; text-align: left; }
+  .dd.right { left: auto; right: 0; }
+  .dd button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 7px 14px; font-size: 13px; }
+  .dd button:hover { background: #eef4fd; }
+  .dd hr { border: 0; border-top: 1px solid #ddd; margin: 4px 0; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 10px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+  .pill.orange { background: #fff1e7; color: #b8500e; } .pill.green { background: #e4f5e9; color: #16794c; }
+  .pill.red { background: #fde7e7; color: #c42727; }     .pill.gray { background: #eeedeb; color: #555; }
+
+  /* =============== SAP FIORI =============== */
+  .sap { --brand:#0a6ed1; --shell:#354a5f; --text:#32363a; --muted:#6a6d70; --line:#e5e5e5;
+         background:#f7f7f7; color:var(--text); font-family:"72", Arial, Helvetica, sans-serif; font-size:14px; }
+  .sap-shell { height:44px; background:var(--shell); color:#fff; display:flex; align-items:center; gap:12px; padding:0 12px; flex-shrink:0; }
+  .sap-shell .logo { width:30px; height:22px; background:linear-gradient(135deg,#0a6ed1,#3aa0ff); clip-path:polygon(0 0,100% 0,60% 100%,0 100%); }
+  .sap-shell .app { font-weight:700; font-size:15px; } .sap-shell .app small { font-weight:400; opacity:.8; margin-left:4px; }
+  .sap-search { margin-left:auto; background:#fff2; border-radius:4px; padding:6px 10px; width:260px; color:#fffb; font-size:13px; }
+  .sap-ico { width:32px; height:32px; border-radius:4px; display:grid; place-items:center; color:#fff; background:none; border:0; font-size:16px; }
+  .sap-avatar { width:30px; height:30px; border-radius:50%; background:#d1efff; color:#0a6ed1; display:grid; place-items:center; font-size:12px; font-weight:700; }
+  .sap-body { display:flex; flex:1; min-height:0; }
+  .sap-nav { width:220px; background:#fff; border-right:1px solid var(--line); padding:8px 0; flex-shrink:0; overflow:auto; }
+  .sap-nav a { display:flex; align-items:center; gap:12px; padding:0 16px; height:44px; color:var(--text); text-decoration:none; border-left:3px solid transparent; }
+  .sap-nav a .i { width:18px; text-align:center; color:var(--muted); }
+  .sap-nav a.on { background:#e5f0fa; border-left-color:var(--brand); color:var(--brand); font-weight:700; }
+  .sap-nav hr { border:0; border-top:1px solid var(--line); margin:8px 0; }
+  .sap-main { flex:1; overflow:auto; min-width:0; }
+  .sap-head { background:#fff; padding:12px 32px 0; box-shadow:0 1px 2px #0001; }
+  .crumbs { font-size:13px; color:var(--brand); } .crumbs span { color:var(--muted); }
+  .sap-title { display:flex; align-items:center; gap:12px; margin:6px 0 12px; }
+  .sap-title h1 { margin:0; font-size:20px; font-weight:400; }
+  .sbtn { height:32px; padding:0 12px; border-radius:4px; border:1px solid var(--brand); background:#fff; color:var(--brand); }
+  .sbtn.em { background:var(--brand); color:#fff; } .sbtn.ghost { border-color:transparent; }
+  .sap-attrs { display:flex; gap:48px; padding-bottom:16px; flex-wrap:wrap; }
+  .sap-attrs div { display:grid; gap:4px; } .sap-attrs label { color:var(--muted); font-size:13px; }
+  .ostat { font-weight:700; } .ostat.pos { color:#107e3e; } .ostat.crit { color:#e9730c; } .ostat.info { color:var(--brand); }
+  .itb { display:flex; gap:4px; border-top:1px solid var(--line); overflow-x:auto; }
+  .itb button { background:none; border:0; padding:12px 16px 10px; color:var(--text); border-bottom:3px solid transparent; white-space:nowrap; }
+  .itb button .n { display:block; font-size:20px; color:var(--brand); margin-bottom:2px; }
+  .itb button.crit .n { color:#e9730c; } .itb button.on { border-bottom-color:var(--brand); color:var(--brand); }
+  .sap-card { margin:16px 32px 32px; background:#fff; border-radius:4px; box-shadow:0 0 0 1px #0000000f, 0 2px 4px #0000000d; overflow-x:auto; }
+  .sap-tbar { display:flex; align-items:center; gap:8px; padding:8px 16px; border-bottom:1px solid var(--line); }
+  .sap-tbar h2 { margin:0; font-size:16px; font-weight:400; }
+  .sap-tbar input { height:32px; border:1px solid #89919a; border-radius:4px; padding:0 10px; width:200px; font:inherit; }
+  .sap th { text-align:left; font-weight:400; color:var(--muted); font-size:13px; padding:10px 12px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  .sap td { padding:10px 12px; border-bottom:1px solid var(--line); }
+  .sap tr.sel td { background:#e5f0fa; } .sap .link { color:var(--brand); }
+
+  /* =============== INFOR LN =============== */
+  .ln { --accent:#0072ed; --line:#c8c8cc; --muted:#5c5c5c; background:#f0f0f0; color:#1a1a1a; font-family:"Source Sans 3","Source Sans Pro",Arial,sans-serif; font-size:13px; }
+  .ln-top { height:40px; background:#1f2a30; color:#fff; display:flex; align-items:center; gap:14px; padding:0 12px; flex-shrink:0; }
+  .ln-top .brand { font-weight:700; font-size:15px; }
+  .ln-top .menu { background:none; border:0; color:#fff; }
+  .ln-top .search { background:#ffffff1a; border-radius:3px; padding:5px 10px; width:240px; color:#fffa; }
+  .ln-tabs { display:flex; background:#dcdcdf; border-bottom:1px solid var(--line); padding:4px 8px 0; gap:2px; flex-shrink:0; overflow-x:auto; }
+  .ln-tabs div { padding:6px 14px; background:#ececee; border:1px solid var(--line); border-bottom:0; border-radius:3px 3px 0 0; color:var(--muted); white-space:nowrap; }
+  .ln-tabs div.on { background:#fff; color:#1a1a1a; font-weight:600; border-top:2px solid var(--accent); }
+  .ln-tabs div i { font-style:normal; margin-left:8px; color:#999; }
+  .ln-session { flex:1; display:flex; flex-direction:column; background:#fff; margin:0 8px; border:1px solid var(--line); border-top:0; min-height:0; }
+  .ln-stitle { padding:8px 12px 4px; font-size:16px; font-weight:600; } .ln-stitle small { font-weight:400; color:var(--muted); font-size:12px; margin-left:6px; }
+  .ln-tool { display:flex; align-items:center; gap:2px; padding:4px 8px; border-bottom:1px solid var(--line); background:#fafafa; flex-wrap:wrap; }
+  .tb { height:28px; min-width:28px; padding:0 6px; border:1px solid transparent; background:none; border-radius:2px; color:#333; }
+  .tb:hover { border-color:#bbb; background:#fff; } .tb.menu { font-weight:600; color:var(--accent); }
+  .tsep { width:1px; height:18px; background:#ccc; margin:0 6px; }
+  .ln-form { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:6px 24px; padding:10px 12px; border-bottom:1px solid var(--line); }
+  .fld { display:grid; grid-template-columns:110px 1fr; align-items:center; gap:6px; } .fld label { color:var(--muted); }
+  .fld .in { display:flex; align-items:center; gap:6px; }
+  .fld input, .fld select { height:24px; border:1px solid #a8a8ac; padding:0 5px; font:inherit; width:110px; background:#fff; }
+  .zoom { width:22px; height:24px; border:1px solid #a8a8ac; background:#f4f4f4; font-size:12px; padding:0; }
+  .grid-wrap { flex:1; overflow:auto; }
+  .ln th { position:sticky; top:0; background:#ececee; text-align:left; font-weight:600; padding:5px 8px; border:1px solid var(--line); white-space:nowrap; font-size:12.5px; z-index:1; }
+  .ln tr.filter th { top:27px; background:#f7f7f8; padding:3px 4px; font-weight:400; }
+  .ln tr.filter input { width:100%; height:20px; border:1px solid #c0c0c4; font:inherit; font-size:12px; padding:0 4px; }
+  .ln td { padding:4px 8px; border:1px solid #e2e2e5; white-space:nowrap; }
+  .ln tbody tr:nth-child(even) td { background:#f8f8fa; } .ln tbody tr.sel td { background:#d8e9fd; }
+  .ln .st { padding:1px 6px; border-radius:2px; font-size:12px; background:#e3e3e6; } .ln .st.tr { background:#d6f0dc; color:#1c6b2e; }
+  .ln-status { display:flex; gap:24px; padding:4px 12px; border-top:1px solid var(--line); background:#f4f4f5; color:var(--muted); font-size:12px; flex-shrink:0; }
+
+  /* =============== ERPNEXT (Frappe desk) =============== */
+  .erp { --line:#ededed; --muted:#7c7c7c; background:#f8f8f8; color:#171717; font-family:Inter,system-ui,sans-serif; font-size:13px; }
+  .erp-nav { height:48px; background:#fff; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:14px; padding:0 20px; flex-shrink:0; }
+  .erp-logo { width:26px; height:26px; border-radius:6px; background:#171717; color:#fff; display:grid; place-items:center; font-weight:700; }
+  .erp-search { background:#f3f3f3; border:0; border-radius:8px; height:30px; width:340px; padding:0 10px; font:inherit; }
+  .erp-av { width:28px; height:28px; border-radius:50%; background:#e3ecfa; color:#2f62b7; display:grid; place-items:center; font-size:11px; font-weight:600; }
+  .erp-body { display:flex; flex:1; min-height:0; }
+  .erp-side { width:210px; padding:12px 10px; overflow:auto; flex-shrink:0; }
+  .erp-side h4 { font-size:11px; color:var(--muted); text-transform:uppercase; margin:14px 10px 6px; letter-spacing:.4px; }
+  .erp-side a { display:block; padding:6px 10px; border-radius:6px; color:#171717; text-decoration:none; }
+  .erp-side a.on { background:#fff; box-shadow:0 1px 2px #0002; font-weight:600; }
+  .erp-main { flex:1; overflow:auto; padding:16px 24px 24px; min-width:0; }
+  .erp-head { display:flex; align-items:center; gap:8px; margin-bottom:14px; } .erp-head h1 { font-size:20px; margin:0; font-weight:600; }
+  .ebtn { height:30px; padding:0 12px; border-radius:6px; border:0; background:#ececec; color:#171717; }
+  .ebtn.pri { background:#171717; color:#fff; }
+  .erp-card { background:#fff; border:1px solid var(--line); border-radius:10px; overflow-x:auto; }
+  .erp-filters { display:flex; gap:8px; padding:10px 12px; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  .erp-filters input, .erp-filters select { height:30px; border:0; background:#f3f3f3; border-radius:6px; padding:0 8px; font:inherit; width:150px; }
+  .erp th { text-align:left; color:var(--muted); font-weight:400; padding:9px 12px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  .erp td { padding:11px 12px; border-bottom:1px solid #f3f3f3; white-space:nowrap; }
+  .erp tr.sel td { background:#f6f6f6; } .erp .muted { color:var(--muted); }
+  .erp-foot { display:flex; gap:6px; padding:10px 12px; color:var(--muted); align-items:center; }
+
+  /* =============== ODOO =============== */
+  .odoo { --pri:#714b67; --line:#dee2e6; --muted:#6c757d; background:#fff; color:#374151; font-family:Roboto,"Segoe UI",system-ui,sans-serif; font-size:13px; }
+  .odoo-nav { height:46px; background:var(--pri); color:#fff; display:flex; align-items:center; gap:20px; padding:0 14px; flex-shrink:0; overflow-x:auto; white-space:nowrap; }
+  .odoo-nav b { font-size:15px; } .odoo-nav .m { opacity:.9; }
+  .odoo-cp { display:grid; grid-template-columns:1fr minmax(260px,1.3fr) 1fr; gap:12px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); }
+  .odoo-cp .left { display:flex; gap:10px; align-items:center; } .odoo-cp .crumb { font-size:18px; color:#111; }
+  .odoo-cp .right { display:flex; justify-content:flex-end; gap:10px; align-items:center; color:var(--muted); }
+  .obtn { height:30px; padding:0 12px; border-radius:4px; border:1px solid #d4d7db; background:#e7e9ed; color:#374151; font-weight:500; white-space:nowrap; }
+  .obtn.pri { background:var(--pri); border-color:var(--pri); color:#fff; }
+  .obtn.sm { height:24px; padding:0 8px; font-size:12px; background:#fff; color:var(--pri); border-color:var(--pri); }
+  .o-search { display:flex; align-items:center; gap:6px; border:1px solid var(--line); border-radius:4px; padding:3px 6px; min-height:32px; }
+  .o-facet { background:#e9ecef; border-radius:3px; display:inline-flex; font-size:12px; overflow:hidden; white-space:nowrap; }
+  .o-facet i { background:var(--pri); color:#fff; padding:2px 6px; font-style:normal; } .o-facet span { padding:2px 6px; }
+  .o-search input { border:0; flex:1; outline:0; font:inherit; min-width:60px; }
+  .odoo th { text-align:left; padding:8px 10px; border-bottom:2px solid var(--line); font-weight:600; white-space:nowrap; position:sticky; top:0; background:#fff; }
+  .odoo td { padding:7px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  .odoo tr.sel td { background:#eef2f7; }
+
+  /* =============== MICROSOFT DYNAMICS 365 BUSINESS CENTRAL =============== */
+  .bc { --pri:#008489; --line:#e1e1e1; --muted:#605e5c; background:#f3f2f1; color:#212121; font-family:"Segoe UI",system-ui,sans-serif; font-size:13px; }
+  .bc-top { height:46px; background:#201f1e; color:#fff; display:flex; align-items:center; gap:16px; padding:0 18px; flex-shrink:0; }
+  .bc-top .brand { font-weight:600; }
+  .bc-role { display:flex; gap:22px; padding:9px 24px; background:#fff; border-bottom:1px solid var(--line); flex-shrink:0; overflow-x:auto; white-space:nowrap; }
+  .bc-role span.on { color:var(--pri); font-weight:600; }
+  .bc-page { flex:1; display:flex; flex-direction:column; margin:12px 16px; background:#fff; box-shadow:0 1.6px 3.6px #0002; min-height:0; }
+  .bc-cap { font-size:11px; color:var(--muted); letter-spacing:.6px; text-transform:uppercase; padding:14px 20px 0; }
+  .bc-title { font-size:20px; font-weight:600; padding:2px 20px 8px; display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
+  .bc-title select { font:inherit; font-size:13px; border:0; border-bottom:1px solid #999; }
+  .bc-tabs { display:flex; padding:0 14px; border-bottom:1px solid var(--line); overflow-x:auto; }
+  .bc-tabs span { padding:8px 10px; font-weight:600; white-space:nowrap; } .bc-tabs span.on { box-shadow:inset 0 -2px 0 var(--pri); }
+  .bc-actions { display:flex; gap:2px; padding:6px 14px; border-bottom:1px solid var(--line); flex-wrap:wrap; align-items:center; }
+  .bca { background:none; border:0; padding:6px 10px; display:flex; gap:6px; align-items:center; color:#212121; border-radius:2px; }
+  .bca .i { color:var(--pri); } .bca:hover { background:#f3f2f1; }
+  .bc-actions input { height:28px; border:1px solid #8a8886; padding:0 8px; font:inherit; width:180px; }
+  .bc-split { flex:1; display:flex; min-height:0; }
+  .bc th { text-align:left; font-weight:600; padding:8px 10px; border-bottom:1px solid var(--line); font-size:12.5px; vertical-align:bottom; position:sticky; top:0; background:#fff; }
+  .bc td { padding:6px 10px; border-bottom:1px solid #f0f0f0; white-space:nowrap; }
+  .bc tr.focus td { background:#e6f3f4; } .bc tr.done td { color:#8a8886; }
+  .bc-fact { width:260px; border-left:1px solid var(--line); padding:14px 16px; overflow:auto; flex-shrink:0; background:#faf9f8; }
+  .bc-fact h3 { font-size:13px; margin:0 0 10px; color:var(--pri); }
+  .bc-fact dl { display:grid; grid-template-columns:1fr auto; gap:6px 10px; margin:0; } .bc-fact dt { color:var(--muted); } .bc-fact dd { margin:0; text-align:right; }
+
+  /* =============== ORACLE FUSION (Redwood) =============== */
+  .or { --pri:#312d2a; --line:#e4e1dd; --muted:#6f6a64; background:#f5f4f2; color:#161513; font-family:"Helvetica Neue",Arial,sans-serif; font-size:14px; }
+  .or-top { height:52px; background:#312d2a; color:#fff; display:flex; align-items:center; gap:14px; padding:0 20px; flex-shrink:0; }
+  .or-top .brand { font-weight:600; letter-spacing:.3px; }
+  .or-av { width:30px; height:30px; border-radius:50%; background:#c9b8a8; color:#312d2a; display:grid; place-items:center; font-size:12px; font-weight:700; }
+  .or-hero { background:repeating-linear-gradient(135deg,#3b3633 0 14px,#36312e 14px 28px); color:#fff; padding:18px 32px 56px; flex-shrink:0; }
+  .or-hero small { opacity:.75; } .or-hero h1 { font-weight:400; font-size:28px; margin:4px 0; } .or-hero p { margin:0; opacity:.8; font-size:13px; }
+  .or-card { margin:-36px 32px 20px; background:#fff; border-radius:12px; box-shadow:0 4px 16px #0000001a; flex:1; display:flex; flex-direction:column; min-height:0; }
+  .or-filter { display:flex; gap:8px; padding:16px 20px; flex-wrap:wrap; align-items:center; border-bottom:1px solid var(--line); }
+  .or-search { flex:1; min-width:220px; height:40px; border:1px solid #b8b3ad; border-radius:20px; padding:0 16px; font:inherit; }
+  .chip { height:32px; padding:0 14px; border-radius:16px; border:1px solid #b8b3ad; background:#fff; font-size:13px; }
+  .chip.on { background:var(--pri); color:#fff; border-color:var(--pri); }
+  .or-bar { display:flex; align-items:center; gap:8px; padding:10px 20px; color:var(--muted); }
+  .rbtn { height:34px; padding:0 18px; border-radius:17px; border:1px solid #b8b3ad; background:#fff; color:#161513; }
+  .rbtn.pri { background:var(--pri); color:#fff; border-color:var(--pri); }
+  .or th { text-align:left; font-weight:600; font-size:13px; color:var(--muted); padding:10px 14px; border-bottom:1px solid var(--line); white-space:nowrap; position:sticky; top:0; background:#fff; }
+  .or td { padding:12px 14px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  .or tr.sel td { background:#f1efed; }
+
+  @media (max-width: 760px) {
+    .sap-nav, .erp-side, .bc-fact { display:none; }
+    .sap-head { padding:12px 16px 0; } .sap-card { margin:12px 16px; } .or-card { margin:-36px 12px 12px; }
+    .sap-search, .ln-top .search, .erp-search { display:none; }
+    .odoo-cp { grid-template-columns:1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="switcher">
+  <b>SyncOne · UI style preview</b>
+  <div class="seg">
+    <button data-view="sap" class="on">SAP Fiori</button>
+    <button data-view="ln">Infor LN</button>
+    <button data-view="erpnext">ERPNext</button>
+    <button data-view="odoo">Odoo</button>
+    <button data-view="bc">MS Dynamics 365 BC</button>
+    <button data-view="or">Oracle Fusion</button>
+  </div>
+  <span class="note" id="note"></span>
+</div>
+
+<!-- ======================= SAP FIORI ======================= -->
+<section id="sap" class="mock sap">
+  <header class="sap-shell">
+    <button class="sap-ico">☰</button><div class="logo"></div>
+    <div class="app">SyncOne <small>Material Requirements Planning ▾</small></div>
+    <div class="sap-search">🔍 Search apps, materials, orders…</div>
+    <button class="sap-ico">🔔</button><button class="sap-ico">?</button><div class="sap-avatar">HR</div>
+  </header>
+  <div class="sap-body">
+    <nav class="sap-nav">
+      <a href="#"><span class="i">⌂</span>Home</a><hr>
+      <a href="#"><span class="i">▤</span>Bill of Materials</a>
+      <a href="#"><span class="i">▦</span>Inventory</a>
+      <a href="#"><span class="i">◷</span>Demand</a>
+      <a href="#" class="on"><span class="i">▶</span>MRP Run</a>
+      <a href="#"><span class="i">☰</span>Planned Orders</a>
+      <a href="#"><span class="i">✓</span>Orders</a>
+    </nav>
+    <main class="sap-main">
+      <div class="sap-head">
+        <div class="crumbs">MRP Runs <span>/</span> RUN-20261213-01</div>
+        <div class="sap-title">
+          <h1>MRP Run Results</h1><span class="ostat pos">● Completed</span><span class="sp"></span>
+          <button class="sbtn ghost">Export</button><button class="sbtn em">Execute MRP</button>
+        </div>
+        <div class="sap-attrs">
+          <div><label>Plant</label>1000 – Main Plant</div>
+          <div><label>Run Date</label>13.12.2026, 10:42</div>
+          <div><label>Planning Horizon</label>90 days</div>
+          <div><label>Lot Sizing</label>Lot-for-lot</div>
+        </div>
+        <div class="itb">
+          <button data-tab="all" class="on"><span class="n">7</span>All</button>
+          <button data-tab="PRD"><span class="n">2</span>Planned Production</button>
+          <button data-tab="PUR"><span class="n">5</span>Planned Purchase</button>
+          <button data-tab="EX" class="crit"><span class="n">1</span>Exceptions</button>
+        </div>
+      </div>
+      <div class="sap-card">
+        <div class="sap-tbar">
+          <h2 data-count="Planned Orders ({n})"></h2><span class="sp"></span>
+          <input data-f="q" placeholder="Search material">
+          <button class="sbtn ghost">Reschedule</button>
+          <button class="sbtn em" data-act="release" data-needsel data-count="Release ({s})"></button>
+        </div>
+        <table>
+          <thead><tr><th><input type="checkbox" data-all></th><th>Planned Order</th><th>Material</th><th class="r">Quantity</th>
+            <th>Start Date</th><th>Finish Date</th><th>Pegged To</th><th>Status</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </main>
+  </div>
+</section>
+
+<!-- ======================= INFOR LN ======================= -->
+<section id="ln" class="mock ln" hidden>
+  <header class="ln-top">
+    <button class="menu">☰ Menu</button><span class="brand">SyncOne</span><span class="sp"></span>
+    <span class="search">🔍 Search</span><span>Company 100 · HRSAHU ▾</span>
+  </header>
+  <div class="ln-tabs">
+    <div>Bill of Material<i>×</i></div><div>Demand Forecast<i>×</i></div>
+    <div>Order Planning (MRP)<i>×</i></div><div class="on">Planned Orders<i>×</i></div>
+  </div>
+  <div class="ln-session">
+    <div class="ln-stitle">Planned Orders <small>(sy·mrp1100m000)</small></div>
+    <div class="ln-tool">
+      <button class="tb">💾</button><button class="tb">＋</button><button class="tb">⧉</button><button class="tb">🗑</button><span class="tsep"></span>
+      <button class="tb">🔍</button><button class="tb">⏷</button><button class="tb">⟳</button><span class="tsep"></span>
+      <button class="tb">⏮</button><button class="tb">◀</button><button class="tb">▶</button><button class="tb">⏭</button><span class="tsep"></span>
+      <button class="tb menu">Views ▾</button><button class="tb menu">References ▾</button>
+      <span class="mw"><button class="tb menu" data-menu>Actions ▾</button>
+        <div class="dd" hidden>
+          <button data-act="release">Transfer Planned Orders…</button><button>Firm Planned Orders</button><hr>
+          <button>Reschedule Planned Orders…</button><button>Delete Planned Orders…</button><hr><button>Print Planned Orders…</button>
+        </div></span>
+    </div>
+    <div class="ln-form">
+      <div class="fld"><label>Plan</label><div class="in"><input value="PLAN-01"><button class="zoom">…</button><span class="sub">Main Plan</span></div></div>
+      <div class="fld"><label>Site</label><div class="in"><input value="1000"><button class="zoom">…</button><span class="sub">Main Plant</span></div></div>
+      <div class="fld"><label>Order Type</label><div class="in"><select data-f="type"><option value="all">All</option><option value="PRD">Production</option><option value="PUR">Purchase</option></select></div></div>
+      <div class="fld"><label>Planner</label><div class="in"><input value="HRSAHU"><button class="zoom">…</button></div></div>
+    </div>
+    <div class="grid-wrap">
+      <table>
+        <thead>
+          <tr><th><input type="checkbox" data-all></th><th>Planned Order</th><th>Order Type</th><th>Plan Item</th><th>Description</th>
+            <th class="r">Order Quantity</th><th>Unit</th><th>Planned Start</th><th>Planned Finish</th><th>Order Status</th><th>Exception</th></tr>
+          <tr class="filter"><th></th><th><input></th><th><input></th><th><input data-f="q" placeholder="filter…"></th><th><input></th>
+            <th><input></th><th><input></th><th><input></th><th><input></th><th><input></th><th><input></th></tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <div class="ln-status"><span data-count="{n} records · {s} selected"></span><span class="sp"></span><span>Plan: PLAN-01</span><span>Company: 100</span></div>
+  </div>
+</section>
+
+<!-- ======================= ERPNEXT ======================= -->
+<section id="erpnext" class="mock erp" hidden>
+  <header class="erp-nav">
+    <span class="erp-logo">S</span><input class="erp-search" placeholder="Search or type a command (Ctrl + G)">
+    <span class="sp"></span><span>🔔</span><span>Help ▾</span><span class="erp-av">HR</span>
+  </header>
+  <div class="erp-body">
+    <aside class="erp-side">
+      <h4>Manufacturing</h4>
+      <a href="#">Home</a><a href="#">Bill of Materials</a><a href="#">Stock Balance</a><a href="#">Demand</a>
+      <a href="#">MRP Run</a><a href="#" class="on">Planned Order</a>
+      <h4>Transactions</h4>
+      <a href="#">Work Order</a><a href="#">Purchase Order</a>
+    </aside>
+    <main class="erp-main">
+      <div class="erp-head">
+        <h1>Planned Order</h1><span class="sp"></span>
+        <span data-nosel><button class="ebtn">⟳</button> <button class="ebtn">⋯</button> <button class="ebtn pri">+ Add Planned Order</button></span>
+        <span class="mw" data-sel><button class="ebtn pri" data-menu>Actions ▾</button>
+          <div class="dd right" hidden><button data-act="release">Release (create Work Order / PO)</button><button>Edit</button><button>Export</button><hr><button>Delete</button></div></span>
+      </div>
+      <div class="erp-card">
+        <div class="erp-filters">
+          <input placeholder="ID">
+          <select data-f="type"><option value="all">Order Type</option><option value="PRD">Work Order</option><option value="PUR">Purchase</option></select>
+          <input data-f="q" placeholder="Item">
+          <span class="sp"></span><button class="ebtn">⏷ Filter</button><button class="ebtn">⇅ Last Updated On</button>
+        </div>
+        <table>
+          <thead><tr><th><input type="checkbox" data-all></th><th>Title</th><th>Status</th><th>Order Type</th><th>Item</th>
+            <th class="r">Qty</th><th>Start Date</th><th>Due Date</th><th>ID</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <div class="erp-foot"><button class="ebtn">20</button><button class="ebtn">100</button><button class="ebtn">500</button><span class="sp"></span><span data-count="{n} of 7"></span></div>
+      </div>
+    </main>
+  </div>
+</section>
+
+<!-- ======================= ODOO ======================= -->
+<section id="odoo" class="mock odoo" hidden>
+  <header class="odoo-nav">
+    <span>⋮⋮⋮</span><b>Inventory</b>
+    <span class="m">Overview</span><span class="m">Operations</span><span class="m">Products</span><span class="m">Reporting</span><span class="m">Configuration</span>
+    <span class="sp"></span><span>💬</span><span>🕓</span><span>HR</span>
+  </header>
+  <div class="odoo-cp">
+    <div class="left">
+      <span data-nosel><button class="obtn pri">New</button></span>
+      <span class="crumb">Replenishment ⚙</span>
+      <span data-sel><button class="obtn pri" data-act="release">Order</button> <button class="obtn">Snooze</button> <span data-count="{s} selected"></span></span>
+    </div>
+    <div class="o-search">🔍 <span class="o-facet"><i>⏷</i><span>To Order</span></span><input data-f="q" placeholder="Search…"> ▾</div>
+    <div class="right"><span data-count="1-{n} / {n}"></span><button class="obtn">‹</button><button class="obtn">›</button><span>☰ ▦</span></div>
+  </div>
+  <div class="grid-wrap">
+    <table>
+      <thead><tr><th><input type="checkbox" data-all></th><th>Product</th><th>Route</th><th class="r">On Hand</th><th class="r">Forecast</th>
+        <th class="r">To Order</th><th>Order Date</th><th>Needed By</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ======================= MS DYNAMICS 365 BUSINESS CENTRAL ======================= -->
+<section id="bc" class="mock bc" hidden>
+  <header class="bc-top"><span>⋮⋮⋮</span><span class="brand">SyncOne</span><span class="sp"></span><span>🔍</span><span>🔔</span><span>⚙</span><span>?</span><span>HR</span></header>
+  <div class="bc-role"><b>Main Plant 1000</b><span>Items</span><span>Sales</span><span>Purchasing</span><span class="on">Planning</span><span>Manufacturing</span><span>Warehouse</span></div>
+  <div class="bc-page">
+    <div class="bc-cap">Planning Worksheets</div>
+    <div class="bc-title">Planning Worksheet <select><option>Batch: DEFAULT</option></select></div>
+    <div class="bc-tabs"><span class="on">Home</span><span>Prepare</span><span>Process</span><span>Line</span><span>Related</span><span>Automate</span><span>Fewer options</span></div>
+    <div class="bc-actions">
+      <button class="bca"><span class="i">⟳</span>Calculate Regenerative Plan…</button>
+      <button class="bca" data-act="release"><span class="i">▶</span>Carry Out Action Message…</button>
+      <button class="bca"><span class="i">☰</span>Order Tracking</button>
+      <span class="sp"></span><input data-f="q" placeholder="🔍 Search">
+    </div>
+    <div class="bc-split">
+      <div class="grid-wrap">
+        <table>
+          <thead><tr><th class="c">Accept Action<br>Message <input type="checkbox" data-all></th><th>Action<br>Message</th><th>Ref. Order<br>Type</th><th>No.</th><th>Description</th>
+            <th>Due Date</th><th>Starting<br>Date</th><th class="r">Quantity</th><th>Unit</th><th>Result</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <aside class="bc-fact"></aside>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= ORACLE FUSION (REDWOOD) ======================= -->
+<section id="or" class="mock or" hidden>
+  <header class="or-top"><span>☰</span><span class="brand">SyncOne</span><span class="sp"></span><span>🔍</span><span>🔔</span><span>?</span><span class="or-av">HR</span></header>
+  <div class="or-hero">
+    <small>Supply Planning</small>
+    <h1>Planned Orders</h1>
+    <p>Plan PLAN-01 · Last run 13-Dec-2026 10:42 · 1 demand, 7 planned orders</p>
+  </div>
+  <div class="or-card">
+    <div class="or-filter">
+      <input class="or-search" data-f="q" placeholder="Search by item, description or order">
+      <button class="chip on" data-tab="all">All</button>
+      <button class="chip" data-tab="PRD">Make</button>
+      <button class="chip" data-tab="PUR">Buy</button>
+      <button class="chip" data-tab="EX">⚠ Exceptions</button>
+    </div>
+    <div class="or-bar">
+      <span data-count="{n} results · {s} selected"></span><span class="sp"></span>
+      <button class="rbtn">Export</button><button class="rbtn pri" data-act="release" data-needsel>Release</button>
+    </div>
+    <div class="grid-wrap">
+      <table>
+        <thead><tr><th><input type="checkbox" data-all></th><th>Order</th><th>Item</th><th>Make or Buy</th><th class="r">Quantity</th>
+          <th>Suggested Order Date</th><th>Suggested Due Date</th><th>Release Status</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  // ---------- Shared MRP output (FG-1001, demand 50) ----------
+  const ORDERS = [
+    { id:'PLO-0001', type:'PRD', item:'FG-1001', desc:'Control Panel Assembly',  gross:50, oh:10, qty:40, lt:5,  uom:'EA', start:'2027-01-10', finish:'2027-01-15', peg:'Demand DEM-001' },
+    { id:'PLO-0002', type:'PRD', item:'SA-200',  desc:'PCB Sub-Assembly',        gross:40, oh:5,  qty:35, lt:4,  uom:'EA', start:'2027-01-06', finish:'2027-01-10', peg:'PLO-0001' },
+    { id:'PPO-0001', type:'PUR', item:'RM-301',  desc:'Enclosure, ABS Grey',     gross:40, oh:12, qty:28, lt:10, uom:'EA', start:'2026-12-31', finish:'2027-01-10', peg:'PLO-0001' },
+    { id:'PPO-0002', type:'PUR', item:'RM-302',  desc:'Wiring Harness 12-pin',   gross:80, oh:30, qty:50, lt:7,  uom:'EA', start:'2027-01-03', finish:'2027-01-10', peg:'PLO-0001' },
+    { id:'PPO-0003', type:'PUR', item:'RM-304',  desc:'LCD Display 4.3"',        gross:40, oh:0,  qty:40, lt:21, uom:'EA', start:'2026-12-20', finish:'2027-01-10', peg:'PLO-0001' },
+    { id:'PPO-0004', type:'PUR', item:'RM-401',  desc:'Bare PCB, 4-layer',       gross:35, oh:0,  qty:35, lt:14, uom:'EA', start:'2026-12-23', finish:'2027-01-06', peg:'PLO-0002' },
+    { id:'PPO-0005', type:'PUR', item:'RM-402',  desc:'Microcontroller, 32-bit', gross:35, oh:20, qty:15, lt:30, uom:'EA', start:'2026-12-07', finish:'2027-01-06', peg:'PLO-0002', ex:'Start date in past' },
+  ];
+  const $ = id => document.getElementById(id);
+  const byId = id => ORDERS.find(o => o.id === id);
+  const pad = (n, w) => String(n).padStart(w, '0');
+  const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const fmt = (d, sep) => { const [y, m, dd] = d.split('-'); return sep === 'mon' ? `${dd}-${MON[m - 1]}-${y}` : [dd, m, y].join(sep); };
+  const isPrd = o => o.type === 'PRD';
+  const toast = msg => { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2600); };
+  const match = (o, f) => (f.type === 'all' || o.type === f.type || (f.type === 'EX' && o.ex)) && (o.id + o.item + o.desc).toLowerCase().includes(f.q);
+
+  // ---------- Per-style config: how a row looks + what number a released order gets ----------
+  const STYLES = {
+    sap: {
+      note: 'Clean & spacious. Tabs with counts → tick rows → <b>Release</b> button on the table toolbar.',
+      num: (o, i) => isPrd(o) ? `Prod. Order ${1000040 + i}` : `Purchase Order ${4500000120 + i}`,
+      msg: n => `${n} planned order(s) released`,
+      row: (o, done, cb) => `<td>${cb}</td>
+        <td><span class="link">${o.id}</span><div class="sub">${isPrd(o) ? 'Production' : 'Purchase'}</div></td>
+        <td><b>${o.desc}</b><div class="sub">${o.item}</div></td><td class="r">${o.qty} ${o.uom}</td>
+        <td>${fmt(o.start, '.')}</td><td>${fmt(o.finish, '.')}</td><td class="link">${o.peg}</td>
+        <td>${done ? `<span class="ostat pos">✔ Released</span><div class="sub">${done}</div>`
+             : o.ex ? `<span class="ostat crit">⚠ Planned</span><div class="sub">${o.ex}</div>` : '<span class="ostat info">Planned</span>'}</td>`,
+    },
+    ln: {
+      note: 'Dense, power-user grid. Session tabs, header fields with zoom, filter row → <b>Actions ▾ → Transfer Planned Orders</b>.',
+      num: (o, i) => isPrd(o) ? `PRD${pad(45 + i, 6)}` : `PUR${pad(123 + i, 6)}`,
+      msg: n => `Transfer completed: ${n} planned order(s) transferred.`,
+      row: (o, done, cb) => `<td>${cb}</td><td>${o.id}</td><td>${isPrd(o) ? 'Production' : 'Purchase'}</td><td>${o.item}</td><td>${o.desc}</td>
+        <td class="r">${o.qty.toFixed(2)}</td><td>${o.uom.toLowerCase()}</td><td>${fmt(o.start, '-')}</td><td>${fmt(o.finish, '-')}</td>
+        <td>${done ? `<span class="st tr">Transferred → ${done}</span>` : '<span class="st">Planned</span>'}</td><td class="warn">${o.ex || ''}</td>`,
+    },
+    erpnext: {
+      note: 'Minimal list view. Simple filter fields; selecting rows swaps <b>+ Add</b> for <b>Actions ▾ → Release</b>.',
+      num: (o, i) => isPrd(o) ? `MFG-WO-2026-${pad(12 + i, 5)}` : `PUR-ORD-2026-${pad(31 + i, 5)}`,
+      msg: n => `${n} document(s) created`,
+      row: (o, done, cb) => `<td>${cb}</td><td><b>${o.desc}</b></td>
+        <td>${done ? '<span class="pill green">Released</span>' : o.ex ? '<span class="pill red">Overdue</span>' : '<span class="pill orange">Planned</span>'}</td>
+        <td>${isPrd(o) ? 'Work Order' : 'Purchase'}</td><td>${o.item}</td><td class="r">${o.qty}</td>
+        <td>${fmt(o.start, '-')}</td><td>${fmt(o.finish, '-')}</td><td class="muted">${done || o.id}</td>`,
+    },
+    odoo: {
+      note: 'Fewest clicks. Search bar with filter "facets", <b>Order Once</b> button on every row, or tick rows → <b>Order</b>.',
+      num: (o, i) => isPrd(o) ? `WH/MO/${pad(12 + i, 5)}` : `P${pad(31 + i, 5)}`,
+      msg: n => `${n} order(s) created`,
+      row: (o, done, cb) => `<td>${cb}</td><td>[${o.item}] ${o.desc}</td><td>${isPrd(o) ? 'Manufacture' : 'Buy'}</td>
+        <td class="r">${o.oh}</td><td class="r warn">${o.oh - o.gross}</td><td class="r"><b>${o.qty}</b></td>
+        <td class="${o.ex ? 'warn' : ''}">${fmt(o.start, '/')}</td><td>${fmt(o.finish, '/')}</td>
+        <td>${done ? `<span class="pill green">${done}</span>` : `<button class="obtn sm" data-one="${o.id}">⟳ Order Once</button>`}</td>`,
+    },
+    bc: {
+      note: 'Worksheet pattern. Tick <b>Accept Action Message</b> → <b>Carry Out Action Message</b>. Click a line: right panel explains the math.',
+      num: (o, i) => isPrd(o) ? `Prod. Order ${101012 + i}` : `Purchase Order ${106001 + i}`,
+      msg: n => `Action messages carried out for ${n} line(s).`,
+      row: (o, done, cb) => `<td class="c">${cb}</td><td>${done ? '—' : 'New'}</td><td>${isPrd(o) ? 'Prod. Order' : 'Purchase'}</td>
+        <td>${o.item}</td><td>${o.desc}</td><td>${fmt(o.finish, '-')}</td><td class="${o.ex ? 'warn' : ''}">${fmt(o.start, '-')}${o.ex ? ' ⚠' : ''}</td>
+        <td class="r">${o.qty}</td><td>PCS</td><td>${done ? `Created ${done}` : ''}</td>`,
+      after: (root, s) => {
+        const o = byId(s.focus);
+        root.querySelector('.bc-fact').innerHTML = `<h3>Item Planning · ${o.item}</h3><dl>
+          <dt>Description</dt><dd>${o.desc}</dd><dt>Gross Requirement</dt><dd>${o.gross}</dd><dt>On Hand</dt><dd>− ${o.oh}</dd>
+          <dt><b>Net Requirement</b></dt><dd><b>${o.qty}</b></dd><dt>Lead Time</dt><dd>${o.lt} days</dd><dt>Pegged To</dt><dd>${o.peg}</dd></dl>
+          ${o.ex ? `<p class="warn">⚠ ${o.ex}: order should have been placed by ${fmt(o.start, '-')}.</p>` : ''}`;
+      },
+    },
+    or: {
+      note: 'Modern Redwood look. Big header, search + filter chips, rounded <b>Release</b> button.',
+      num: (o, i) => isPrd(o) ? `WO-${10012 + i}` : `PO-${200031 + i}`,
+      msg: n => `${n} planned order(s) released to execution`,
+      row: (o, done, cb) => `<td>${cb}</td><td>${o.id}</td><td><b>${o.desc}</b><div class="sub">${o.item}</div></td><td>${isPrd(o) ? 'Make' : 'Buy'}</td>
+        <td class="r">${o.qty} ${o.uom}</td><td>${fmt(o.start, 'mon')}</td><td>${fmt(o.finish, 'mon')}</td>
+        <td>${done ? `<span class="pill green">Released</span><div class="sub">${done}</div>` : o.ex ? '<span class="pill red">Late</span>' : '<span class="pill gray">Unreleased</span>'}</td>`,
+    },
+  };
+
+  // ---------- One generic controller wires every style (data-* attributes in the markup) ----------
+  function setup(key, cfg) {
+    const root = $(key);
+    const s = { sel: new Set(), done: {}, f: { type: 'all', q: '' }, focus: ORDERS[0].id, seq: 0 };
+    const visible = () => ORDERS.filter(o => match(o, s.f));
+    const cb = o => `<input type="checkbox" data-id="${o.id}" ${s.sel.has(o.id) ? 'checked' : ''} ${s.done[o.id] ? 'disabled' : ''}>`;
+
+    const render = () => {
+      const rows = visible();
+      root.querySelector('tbody').innerHTML = rows.map(o =>
+        `<tr data-row="${o.id}" class="${s.sel.has(o.id) ? 'sel' : ''} ${s.done[o.id] ? 'done' : ''} ${s.focus === o.id ? 'focus' : ''}">${cfg.row(o, s.done[o.id], cb(o))}</tr>`).join('');
+      root.querySelectorAll('[data-count]').forEach(el => el.textContent = el.dataset.count.replaceAll('{n}', rows.length).replaceAll('{s}', s.sel.size));
+      root.querySelectorAll('[data-sel]').forEach(el => el.hidden = !s.sel.size);
+      root.querySelectorAll('[data-nosel]').forEach(el => el.hidden = !!s.sel.size);
+      root.querySelectorAll('[data-needsel]').forEach(el => el.disabled = !s.sel.size);
+      root.querySelector('[data-all]').checked = s.sel.size > 0 && rows.every(o => s.sel.has(o.id) || s.done[o.id]);
+      cfg.after?.(root, s);
+    };
+
+    const release = ids => {
+      if (!ids.length) return toast('Select at least one line first.');
+      ids.forEach(id => { s.done[id] = cfg.num(byId(id), s.seq++); s.sel.delete(id); });
+      toast(cfg.msg(ids.length)); render();
+    };
+
+    root.addEventListener('change', e => {
+      const d = e.target.dataset;
+      if (d.id) { s.sel.has(d.id) ? s.sel.delete(d.id) : s.sel.add(d.id); s.focus = d.id; }
+      else if ('all' in d) s.sel = new Set(e.target.checked ? visible().filter(o => !s.done[o.id]).map(o => o.id) : []);
+      else if (d.f === 'type') s.f.type = e.target.value;
+      else return;
+      render();
+    });
+    root.addEventListener('input', e => { if (e.target.dataset.f === 'q') { s.f.q = e.target.value.toLowerCase(); render(); } });
+    root.addEventListener('click', e => {
+      const t = e.target, tab = t.closest('[data-tab]'), menu = t.closest('[data-menu]'), one = t.closest('[data-one]'), row = t.closest('tr[data-row]');
+      if (menu) { e.stopPropagation(); const dd = menu.nextElementSibling; dd.hidden = !dd.hidden; return; }
+      if (tab) { tab.parentElement.querySelectorAll('[data-tab]').forEach(x => x.classList.toggle('on', x === tab)); s.f.type = tab.dataset.tab; render(); }
+      if (t.closest('[data-act="release"]')) release([...s.sel]);
+      if (one) release([one.dataset.one]);
+      else if (row && cfg.after && !/INPUT|BUTTON/.test(t.tagName) && s.focus !== row.dataset.row) { s.focus = row.dataset.row; render(); }
+    });
+    render();
+  }
+
+  Object.entries(STYLES).forEach(([k, cfg]) => setup(k, cfg));
+  document.addEventListener('click', () => document.querySelectorAll('.dd').forEach(d => d.hidden = true));
+
+  // ---------- Switcher ----------
+  const show = v => {
+    document.querySelectorAll('.seg button').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+    document.querySelectorAll('.mock').forEach(m => m.hidden = m.id !== v);
+    $('note').innerHTML = STYLES[v].note;
+  };
+  document.querySelector('.seg').onclick = e => e.target.dataset.view && show(e.target.dataset.view);
+  show('sap');
+</script>
+</body>
+</html>

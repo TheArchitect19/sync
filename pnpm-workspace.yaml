@@ -1,0 +1,6 @@
+packages:
+  - frontend
+
+# pnpm 10 skips dependency install scripts unless allowed. esbuild (used by Vite) needs its own.
+onlyBuiltDependencies:
+  - esbuild
