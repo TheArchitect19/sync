@@ -325,27 +325,40 @@ interface EntityDef {
   `import.ts` (upload formats + row checks), `planning.ts` (store: loads items / BOM / stock / demand
   from the database once, then uploads, MRP runs and releases live in the browser; a refresh starts over).
   `api.ts` serves the planning lists (`items`, `v_bom_lines`, `v_stock`, `v_demand`,
-  `production_orders`, `purchase_orders`) from that store. Nothing is written to the database.
+  `production_orders`, `production_order_lines`, `purchase_orders`, `purchase_order_lines`) from that store. Nothing is written to the database.
   Tests: `pnpm test` (Vitest) covers engine, checks and store.
 - **Business rules never live in components.** They belong in `src/demo/` now and the real API later.
 - `can(capability)` is added with the first gated action (returns `true` until auth exists).
 
-### 6.4 MRP engine (`mock/mrp.ts`, unit tested)
+### 6.4 MRP engine (`demo/mrp.ts` + `demo/nesting.ts`, unit tested)
 
-1. Sort demand lines by due date.
-2. For each demand line, `plan(item, gross, due, peg)`:
-   - `fromStock = min(available[item], gross)`; reduce `available`; `net = gross − fromStock`.
-   - If `net > 0`, create a planned order: `kind = Make → production | Buy → purchase`,
-     `start = due − leadTime`, `exception = start < today ? 'Start date is before today' : ''`,
-     `peg = parent planned order or demand id`.
-   - If the item is Make, explode the BOM: for each child, `plan(child, net × qtyPer, start, thisOrder)`.
-3. Released orders count as supply on the next run. A re-run replaces only *unreleased* planned orders.
-4. Lot-for-lot only. No safety stock and no minimum order quantity yet (these are planning parameters
-   added later).
-5. Any change to BOM, demand or stock after a run sets **out-of-date** (shown as the banner and
-   in the status bar).
-6. **Release** turns a planned order into a Production order (`MO-26-00001`) or Purchase order
-   (`PO-26-00001`). It keeps a link back to its planned order and demand.
+Built from the client's BOM template (steel fabrication: beams and columns from plates and tubes). All sizes in mm.
+No number is hard-coded: standard sizes, wastage, cut allowance, stock, suppliers, prices and lead times are data.
+
+1. Sort demand by due date. Per demand: production qty = demand − FG stock.
+2. **Production orders, one per BOM level.** A BOM row with a raw material (`Parts`) is a part cut from it;
+   a row without one is a sub-assembly that gets its own production order one level down, due when its parent
+   starts. Sub-assemblies are listed (and made) before their parent.
+3. **Production order lines** (client sheet *Planned Production Order*): per part, `pieces = qty × order qty`,
+   minus already-cut parts in stock; `landed per FG = (length + cut allowance) × qty × (width + cut allowance)`
+   (no width for a tube); `net per FG = landed × (1 + wastage)`; **Actual** = net per FG × pieces still to cut.
+   *Estimate* and *Scrap* stay empty until processing is built.
+4. **Raw material** is totalled per material over all production orders, then stock is used first. Width empty
+   or 1 = tube / section (by length, stock in mm); otherwise plate (by area, stock in mm²). Thickness only
+   identifies the material; it is never converted.
+5. **Plates (by area):** whole standard sheets = floor(net ÷ std area); the rest is **one sheet of standard
+   length cut to the width still needed, rounded up to a whole mm** (never down: no shortage).
+6. **Tubes (by length): nesting.** The real pieces (length + cut allowance) are packed longest first into
+   standard bars (stock bars first). Full bars are bought as standard; the least-used new bar is bought cut to
+   exactly what it uses. Offcut in the full bars is shown, never hidden. Wastage % is not added on top.
+7. **Purchases:** one planned purchase per material, needed when the first production order using it starts,
+   ordered `supplier lead time` earlier from the cheapest supplier price. **Release** makes one purchase order
+   per supplier (`PO-26-00001`), a line per standard size and per cut piece. Price is per standard piece;
+   a cut piece is charged pro rata. Weight shows once the item has a standard piece weight.
+8. Released orders count as supply on the next run; a re-run replaces only unreleased planned orders. Any
+   upload after a run sets **out-of-date**. Receiving a PO adds its mm² / mm to stock; completing a
+   production order issues cut parts and Actual material and adds the made item.
+9. The purchase order prints as a document (browser "Save as PDF", `demo/po-document.ts`).
 
 Planned dates are the planning engine's output, so they are not "estimated" dates in the
 `frontend/CLAUDE.md` sense. Label them *Order by*, *Start* and *Needed by*.
@@ -354,27 +367,27 @@ Planned dates are the planning engine's output, so they are not "estimated" date
 
 | File | Columns |
 |---|---|
-| BOM | FG Code · Parent · Component · Description · Qty per · UoM · Make/Buy · Lead time (days) |
+| BOM | FG · FG desc · Level · Item no · Section/desc · Parts · Thickness · Width · Length in mm · Qty · Wastage · Std length · Std width · Std thickness · Cut allowance · Lead time (days) |
 | Demand | Demand ID · Customer · FG Code · Quantity · Due date |
-| Stock | Item · Description · On hand · UoM · Warehouse |
+| Stock | Item · Warehouse · On hand (pieces; mm² for plates; mm for tubes) |
 
-Validation per row (missing code, non-numeric quantity, unknown parent, cycle in BOM). The preview
-shows ✓ / error per row, and import is blocked while errors exist.
+The header row is found automatically (title rows above it are skipped), so the client's own template uploads
+as is. A row's parent is the nearest row above it with one level less. Validation per row: missing level / item
+/ qty, wastage not 10% or 0.1, missing standard size, a piece that does not fit the standard size, two standard
+sizes for one material, a sub-assembly with no rows below it, loops. Import is blocked while errors exist.
 
 ---
 
 ## 7. Demo seed data (keep consistent everywhere)
 
-- Items: `FG-1001` Control Panel Assembly (Make, LT 5, OH 10), `FG-1002` Control Panel Lite (Make, 4, 0),
-  `SA-200` PCB Sub-Assembly (Make, 4, 5), `RM-301` Enclosure ABS Grey (Buy, 10, 12), `RM-302` Wiring
-  Harness 12-pin (Buy, 7, 30), `RM-303` Screw M3×8 SS (Buy, 3, 500), `RM-304` LCD Display 4.3" (Buy, 21, 0),
-  `RM-401` Bare PCB 4-layer (Buy, 14, 0), `RM-402` Microcontroller 32-bit (Buy, 30, 20), `RM-403` Resistor Kit (Buy, 5, 40).
-- BOM: FG-1001 = SA-200×1, RM-301×1, RM-302×2, RM-303×8, RM-304×1 · SA-200 = RM-401×1, RM-402×1,
-  RM-403×1 · FG-1002 = SA-200×1, RM-301×1, RM-302×1, RM-303×6.
-- Demand: `DEM-001` Apex Controls, FG-1001 × 50, due 15-Jan-2027 · `DEM-002` Northline Systems,
-  FG-1002 × 20, due 25-Jan-2027. Planning date 13-Dec-2026.
-- Expected MRP result: 14 planned orders (4 production, 10 purchase) and 1 exception (RM-402 for
-  DEM-001, order by 07-Dec-2026). `mrp.test.ts` checks exactly this.
+- The client's BOM template: `SR130` Beam (Make, LT 5) = 7 parts at level 1: `a2295` (tube TSR200x100x4.0,
+  3825 mm × 1), `a2450` (tube, 242 × 2), `pl2938` (pl12, 207 × 250 × 1), `pl2939` (pl12, 135 × 207 × 1), `pl2940`
+  (pl10, 54 × 135 × 1), `pl2941` (pl12, 120 × 207 × 1), `pl2943` (pl8, 207 × 250 × 2). Wastage 0 on tubes, 10% on plates.
+- Standard sizes (test values until the client gives real ones): plates 4000 × 1500, tube 12000 mm.
+  Test suppliers: S-2001 plates (lead 10), S-2002 tube (lead 7). Stock 0.
+- Demand: `DEM-001` Apex Controls, SR130 × 500, due 15-Feb-2027.
+- Expected MRP result: 1 production order (500) and 4 purchases: pl12 9 × 4000×1500 + 1 × 4000×874,
+  pl8 9 + 1 × 4000×732, pl10 1 × 4000×1003, tube 180 × 12000 + 1 × 3388 (offcut 8,888 mm). `mrp.test.ts` checks this.
 - Customers, suppliers and every other name are invented. Never use real company data.
 
 ---

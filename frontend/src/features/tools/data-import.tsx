@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Download, FileSpreadsheet, Upload } from 'lucide-react'
 import { read, utils, writeFile } from 'xlsx'
-import { FORMATS, checkBom, checkDemand, checkStock, type Checked, type ImportKind, type Raw } from '@/demo/import'
+import { FORMATS, checkBom, checkDemand, checkStock, sheetRows, type Checked, type ImportKind, type Raw } from '@/demo/import'
 import { planning, usePlanning } from '@/demo/planning'
+import { explodeBom, topLevelParents } from '@/demo/bom'
 import type { BomLine, Demand, Item, StockLine } from '@/demo/mrp'
 import { useOpenSession } from '@/lib/workspace'
 import { Button } from '@/components/ui/button'
@@ -25,13 +26,23 @@ function templateRows(kind: ImportKind, s: Inputs): (string | number)[][] {
   const itemOf = new Map(s.items.map((i) => [i.code, i]))
   if (kind === 'demand') return s.demand.map((d) => [d.id, d.customer_name, d.item_code, d.qty, d.due_date])
   if (kind === 'stock') return s.stock.map((x) => [x.item_code, x.warehouse, x.on_hand])
-  const components = new Set(s.bom.map((b) => b.component_code))
-  const tops = [...new Set(s.bom.map((b) => b.parent_code))].filter((p) => !components.has(p))
-  const row = (parent: string, code: string, qty: number | string) => {
-    const i = itemOf.get(code)!
-    return [parent, code, i.description, qty, i.uom, i.item_type, i.lead_time_days]
-  }
-  return [...tops.map((t) => row('', t, '')), ...s.bom.map((b) => row(b.parent_code, b.component_code, b.qty_per))]
+  const blank = (v: unknown) => (v === null || v === undefined ? '' : (v as string | number))
+  return topLevelParents(s.bom).flatMap((fg) => {
+    const top = itemOf.get(fg)
+    const head = [fg, top?.description ?? '']
+    return [
+      [...head, 0, '', '', '', '', '', '', '', '', '', '', '', '', '', top?.lead_time_days ?? ''],
+      ...explodeBom(s.bom, fg).map((l) => {
+        const m = l.material ? itemOf.get(l.material) : undefined
+        const own = itemOf.get(l.component_code)
+        return [
+          ...head, l.level, l.component_code, blank(l.description ?? own?.description), blank(l.material), blank(l.thickness), blank(l.width),
+          blank(l.length), l.qty_per, blank(l.wastage), blank(m?.std_length), blank(m?.std_width), blank(m?.std_thickness),
+          blank(l.cut_allowance), l.material ? '' : blank(own?.lead_time_days),
+        ]
+      }),
+    ]
+  })
 }
 
 /** Data Import: pick a format, drop an Excel/CSV file, review every row, import. */
@@ -44,8 +55,8 @@ export function DataImport() {
 
   const readFile = async (file: File) => {
     const book = read(await file.arrayBuffer(), { cellDates: true })
-    const raw = utils.sheet_to_json<Raw>(book.Sheets[book.SheetNames[0]], { defval: '', raw: false, dateNF: 'yyyy-mm-dd' })
-    setUpload({ name: file.name, rows: check(kind, raw, s) })
+    const aoa = utils.sheet_to_json<unknown[]>(book.Sheets[book.SheetNames[0]], { header: 1, defval: '', raw: false, dateNF: 'yyyy-mm-dd' })
+    setUpload({ name: file.name, rows: check(kind, sheetRows(aoa, format.columns), s) })
   }
 
   const downloadTemplate = () => {
@@ -65,12 +76,22 @@ export function DataImport() {
     open(TARGET[kind])
   }
 
+  const loadSample = () => {
+    planning.loadSample()
+    toast('Sample loaded: SR130 Beam BOM and demand DEM-001 × 500. Run MRP next.')
+    open('planning.planning-cockpit')
+  }
+
   if (s.status !== 'ready') return <DataState loading={s.status !== 'error'} error={s.error} />
   const errors = upload?.rows.filter((r) => r.error).length ?? 0
 
   return (
     <>
-      <PageHeader title="Data Import" subtitle="Load Excel or CSV files into SyncOne. Every row is checked before anything changes." />
+      <PageHeader
+        title="Data Import"
+        subtitle="Load Excel or CSV files into SyncOne. Every row is checked before anything changes."
+        actions={<Button onClick={loadSample}><FileSpreadsheet /> Load sample data</Button>}
+      />
 
       <div className="mb-3 inline-flex rounded-lg border border-line bg-canvas p-0.5">
         {(Object.keys(FORMATS) as ImportKind[]).map((k) => (
@@ -94,7 +115,7 @@ export function DataImport() {
             >
               <Upload className="size-7 text-accent" />
               <b>Drop your {format.label} file here, or click to browse</b>
-              <span className="text-xs text-muted">Excel (.xlsx, .xls) or CSV · first sheet · first row = column titles</span>
+              <span className="text-xs text-muted">Excel (.xlsx, .xls) or CSV · first sheet · title rows above the column titles are skipped</span>
               <input type="file" hidden accept=".xlsx,.xls,.csv" onChange={(e) => { const f = e.target.files?.[0]; if (f) readFile(f); e.target.value = '' }} />
             </label>
             <p className="mb-0 mt-3 text-xs text-muted">

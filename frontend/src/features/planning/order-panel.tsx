@@ -1,17 +1,19 @@
 import { CircleCheck, Info, Layers, TriangleAlert, X } from 'lucide-react'
-import type { Demand, PlannedOrder } from '@/demo/mrp'
+import type { Demand, Item, PlannedOrder } from '@/demo/mrp'
 import { fmtDate, fmtNum } from '@/lib/format'
 import { Button, IconButton } from '@/components/ui/button'
 import { OrderStatus } from './parts'
+import { HowBought, PartLines } from './why-parts'
 
 const aside = 'hidden w-[340px] shrink-0 flex-col gap-2.5 overflow-auto rounded-xl border border-line bg-surface p-4 xl:flex'
 const heading = 'mt-2 text-[11px] font-semibold uppercase tracking-wider text-faint'
 
 /** Side panel: why the order exists, its timeline and what it is for. */
-export function OrderPanel({ order, orders, demand, onRelease, onClose, onOpenBom }: {
+export function OrderPanel({ order, orders, demand, items, onRelease, onClose, onOpenBom }: {
   order?: PlannedOrder
   orders: PlannedOrder[]
   demand: Demand[]
+  items: Item[]
   onRelease: (id: string) => void
   onClose: () => void
   onOpenBom: () => void
@@ -25,9 +27,10 @@ export function OrderPanel({ order, orders, demand, onRelease, onClose, onOpenBo
       </aside>
     )
 
-  // Pegging chain: this order -> parent planned orders -> customer demand
+  // Pegging chain: this order -> parent planned orders -> customer demand (a purchase serves several orders: follow the first)
   const chain: string[] = []
-  for (let peg: string | undefined = order.peg; peg; ) {
+  if (order.kind === 'Purchase') chain.push(`Material for ${order.peg}`)
+  for (let peg: string | undefined = order.peg.split(', ')[0]; peg; ) {
     const parent = orders.find((o) => o.id === peg)
     if (parent) {
       chain.push(`${parent.id} · make ${parent.item_code} × ${fmtNum(parent.qty)}`)
@@ -70,6 +73,17 @@ export function OrderPanel({ order, orders, demand, onRelease, onClose, onOpenBo
           </span>
         </div>
       </div>
+      {order.kind === 'Production' ? (
+        <>
+          <div className={heading}>Parts and material (Actual)</div>
+          <PartLines order={order} />
+        </>
+      ) : (
+        <>
+          <div className={heading}>What the supplier is asked for</div>
+          <HowBought order={order} material={items.find((i) => i.code === order.item_code)} />
+        </>
+      )}
 
       <div className={heading}>Timeline</div>
       <div className="flex items-center gap-2">

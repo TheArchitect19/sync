@@ -51,7 +51,7 @@ export function MrpRun() {
           <label className={field}>Plant<select className={input}><option>1000 · Main Plant</option></select></label>
           <label className={field}>Planning date<input className={input} value={fmtDate(today())} readOnly /></label>
           <label className={field}>Horizon<select className={input}><option>90 days</option><option>180 days</option></select></label>
-          <label className={field}>Lot sizing<select className={input}><option>Lot-for-lot (order exactly what is needed)</option></select></label>
+          <label className={field}>Lot sizing<select className={input}><option>Exactly what is needed: plates by area, tubes by nesting</option></select></label>
           <label className={field}>Demand source<select className={input}><option>All open customer demand</option></select></label>
         </div>
         <div className="flex flex-wrap items-center gap-3 border-t border-line2 px-4 py-3">
@@ -59,7 +59,7 @@ export function MrpRun() {
             <Play /> {phase !== null ? 'Running…' : last ? 'Re-run MRP' : 'Execute MRP'}
           </Button>
           <span className="text-xs text-faint">
-            Uses {s.demand.length} demand lines, {s.bom.length} BOM lines and {s.stock.length} stock lines. Released orders count as supply.
+            Uses {s.demand.length} demand lines, {s.bom.length} BOM lines and {s.stock.length} stock lines. Released orders count as supply. Standard sizes come from the BOM.
           </span>
         </div>
       </Card>

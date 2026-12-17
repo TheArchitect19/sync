@@ -29,13 +29,20 @@ export function BillsOfMaterial() {
 
   const fields: FieldDef<TreeRow>[] = [
     { key: 'level', label: 'Level', type: 'number' },
-    { key: 'component_code', label: 'Component', render: (r) => <TreeCell row={r} /> },
-    { key: 'component_description', label: 'Description' },
-    { key: 'qty_per', label: 'Qty per parent', type: 'number' },
-    { key: 'total', label: `Qty per ${fg ?? 'FG'}`, type: 'number' },
+    { key: 'component_code', label: 'Item no', render: (r) => <TreeCell row={r} /> },
+    { key: 'component_description', label: 'Section / desc' },
+    { key: 'component_type', label: 'Type', render: (r) => <Tag>{r.component_type}</Tag> },
+    { key: 'material', label: 'Parts', render: (r) => r.material && <RecordLink entity="item" id={r.material} text={r.material} /> },
+    { key: 'thickness', label: 'Thickness', type: 'number' },
+    { key: 'width', label: 'Width', type: 'number' },
+    { key: 'length', label: 'Length (mm)', type: 'number' },
+    { key: 'qty_per', label: 'Qty', type: 'number' },
+    { key: 'total', label: `Pieces per ${fg ?? 'FG'}`, type: 'number' },
+    { key: 'landed_per_fg', label: 'Landed per FG', type: 'number' },
+    { key: 'wastage', label: 'Wastage', type: 'number' },
+    { key: 'net_per_fg', label: 'Net per FG', type: 'number' },
     { key: 'uom', label: 'UoM' },
-    { key: 'component_type', label: 'Make / Buy', render: (r) => <Tag>{r.component_type}</Tag> },
-    { key: 'lead_time_days', label: 'Lead time (days)', type: 'number' },
+    { key: 'std_size', label: 'Std size (L × W × T)', render: (r) => r.std_length && [r.std_length, r.std_width ?? '–', r.std_thickness ?? '–'].join(' × ') },
     { key: 'on_hand', label: 'On hand', type: 'number', render: (r) => fmtNum(onHand.get(r.component_code) ?? 0) },
   ]
 

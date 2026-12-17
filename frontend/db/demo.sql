@@ -15,10 +15,15 @@ create table items (
   description    text not null,
   item_type      text not null check (item_type in ('Make', 'Buy')),
   item_group     text,
-  uom            text not null default 'EA',
-  lead_time_days int  not null default 0
+  uom            text not null default 'EA', -- raw material: mm² (plate, by area) or mm (tube, by length)
+  lead_time_days int  not null default 0,
+  std_length     numeric, -- raw material: the size the supplier sells (mm), from the BOM upload
+  std_width      numeric,
+  std_thickness  numeric,
+  std_weight_kg  numeric  -- weight of one standard piece; empty until the client gives it
 );
 
+-- on_hand: pieces for finished goods and parts, total mm² for plates, total mm for tubes
 create table stock (
   item_code text not null references items (code),
   warehouse text not null,
@@ -26,11 +31,19 @@ create table stock (
   primary key (item_code, warehouse)
 );
 
+-- One row of the client's BOM sheet. With `material`: a part cut from it; without: a sub-assembly.
 create table bom_lines (
   id             serial primary key,
   parent_code    text not null references items (code),
   component_code text not null references items (code),
   qty_per        numeric not null check (qty_per > 0),
+  description    text,
+  material       text references items (code),
+  thickness      numeric,
+  width          numeric, -- empty or 1 = tube / section (by length)
+  length         numeric,
+  wastage        numeric not null default 0, -- 0.1 = 10%
+  cut_allowance  numeric not null default 0, -- mm per cut
   unique (parent_code, component_code)
 );
 
@@ -157,29 +170,34 @@ create table doc_lines (
   unique (doc_no, line)
 );
 
--- Seed (matches root CLAUDE.md §7) --------------------------------------------------------------
+-- Seed (matches root CLAUDE.md §7: the client's SR130 beam) ---------------------------------------
+-- Standard sizes and prices are test values until the client gives real ones.
 
-insert into items (code, description, item_type, item_group, uom, lead_time_days) values
-  ('FG-1001', 'Control Panel Assembly',  'Make', 'Finished goods', 'EA',  5),
-  ('FG-1002', 'Control Panel Lite',      'Make', 'Finished goods', 'EA',  4),
-  ('SA-200',  'PCB Sub-Assembly',        'Make', 'Sub-assemblies', 'EA',  4),
-  ('RM-301',  'Enclosure, ABS Grey',     'Buy',  'Mechanical',     'EA', 10),
-  ('RM-302',  'Wiring Harness 12-pin',   'Buy',  'Electrical',     'EA',  7),
-  ('RM-303',  'Screw M3x8, SS',          'Buy',  'Hardware',       'EA',  3),
-  ('RM-304',  'LCD Display 4.3"',        'Buy',  'Electronics',    'EA', 21),
-  ('RM-401',  'Bare PCB, 4-layer',       'Buy',  'Electronics',    'EA', 14),
-  ('RM-402',  'Microcontroller, 32-bit', 'Buy',  'Electronics',    'EA', 30),
-  ('RM-403',  'Resistor Kit',            'Buy',  'Electronics',    'KIT', 5);
+insert into items (code, description, item_type, item_group, uom, lead_time_days, std_length, std_width, std_thickness) values
+  ('SR130',          'Beam',               'Make', 'Finished goods', 'EA',  5, null,  null, null),
+  ('a2295',          'TSR200x100x4.0',     'Make', 'Parts',          'EA',  0, null,  null, null),
+  ('a2450',          'TSR200x100x4.0',     'Make', 'Parts',          'EA',  0, null,  null, null),
+  ('pl2938',         'pl12*207',           'Make', 'Parts',          'EA',  0, null,  null, null),
+  ('pl2939',         'pl12*135',           'Make', 'Parts',          'EA',  0, null,  null, null),
+  ('pl2940',         'pl10*54',            'Make', 'Parts',          'EA',  0, null,  null, null),
+  ('pl2941',         'pl12*120',           'Make', 'Parts',          'EA',  0, null,  null, null),
+  ('pl2943',         'pl8*207',            'Make', 'Parts',          'EA',  0, null,  null, null),
+  ('TSR200x100x4.0', 'Tube 200x100x4.0',   'Buy',  'Tubes',          'mm',  0, 12000, null, 4),
+  ('pl12',           'Plate 12 mm',        'Buy',  'Plates',         'mm²', 0, 4000,  1500, 12),
+  ('pl10',           'Plate 10 mm',        'Buy',  'Plates',         'mm²', 0, 4000,  1500, 10),
+  ('pl8',            'Plate 8 mm',         'Buy',  'Plates',         'mm²', 0, 4000,  1500, 8);
 
 insert into stock (item_code, warehouse, on_hand) values
-  ('FG-1001', 'WH-MAIN', 10), ('FG-1002', 'WH-MAIN', 0), ('SA-200', 'WH-MAIN', 5),
-  ('RM-301', 'WH-MAIN', 12), ('RM-302', 'WH-MAIN', 30), ('RM-303', 'WH-MAIN', 500),
-  ('RM-304', 'WH-MAIN', 0), ('RM-401', 'WH-MAIN', 0), ('RM-402', 'WH-MAIN', 20), ('RM-403', 'WH-MAIN', 40);
+  ('SR130', 'WH-MAIN', 0), ('TSR200x100x4.0', 'WH-MAIN', 0), ('pl12', 'WH-MAIN', 0), ('pl10', 'WH-MAIN', 0), ('pl8', 'WH-MAIN', 0);
 
-insert into bom_lines (parent_code, component_code, qty_per) values
-  ('FG-1001', 'SA-200', 1), ('FG-1001', 'RM-301', 1), ('FG-1001', 'RM-302', 2), ('FG-1001', 'RM-303', 8), ('FG-1001', 'RM-304', 1),
-  ('SA-200',  'RM-401', 1), ('SA-200',  'RM-402', 1), ('SA-200',  'RM-403', 1),
-  ('FG-1002', 'SA-200', 1), ('FG-1002', 'RM-301', 1), ('FG-1002', 'RM-302', 1), ('FG-1002', 'RM-303', 6);
+insert into bom_lines (parent_code, component_code, qty_per, description, material, thickness, width, length, wastage) values
+  ('SR130', 'a2295',  1, 'TSR200x100x4.0', 'TSR200x100x4.0',  4,   1, 3825, 0),
+  ('SR130', 'a2450',  2, 'TSR200x100x4.0', 'TSR200x100x4.0',  4,   1,  242, 0),
+  ('SR130', 'pl2938', 1, 'pl12*207',       'pl12',           12, 207,  250, 0.1),
+  ('SR130', 'pl2939', 1, 'pl12*135',       'pl12',           12, 135,  207, 0.1),
+  ('SR130', 'pl2940', 1, 'pl10*54',        'pl10',           10,  54,  135, 0.1),
+  ('SR130', 'pl2941', 1, 'pl12*120',       'pl12',           12, 120,  207, 0.1),
+  ('SR130', 'pl2943', 2, 'pl8*207',        'pl8',             8, 207,  250, 0.1);
 
 insert into customers (code, name, city, state, payment_terms) values
   ('C-1001', 'Apex Controls',       'Bengaluru', 'Karnataka',   'Net 30'),
@@ -188,22 +206,18 @@ insert into customers (code, name, city, state, payment_terms) values
   ('C-1004', 'Bluepeak Energy',     'Hyderabad', 'Telangana',   'Net 60');
 
 insert into suppliers (code, name, city, state, payment_terms) values
-  ('S-2001', 'Aster Polymers',          'Ahmedabad', 'Gujarat',     'Net 30'),
-  ('S-2002', 'Corelink Cables',         'Noida',     'Uttar Pradesh', 'Net 45'),
-  ('S-2003', 'Fastline Hardware',       'Ludhiana',  'Punjab',      'Net 30'),
-  ('S-2004', 'Brightview Displays',     'Chennai',   'Tamil Nadu',  'Net 60'),
-  ('S-2005', 'Layerworks PCB',          'Bengaluru', 'Karnataka',   'Net 30'),
-  ('S-2006', 'Silicon Bay Components',  'Mumbai',    'Maharashtra', 'Advance');
+  ('S-2001', 'Test Plate Supplier', 'Pune',   'Maharashtra',  'Net 30'),
+  ('S-2002', 'Test Tube Supplier',  'Raipur', 'Chhattisgarh', 'Net 45');
 
 insert into warehouses (code, name, city, kind) values
   ('WH-MAIN', 'Main Store',      'Bengaluru', 'Stores'),
   ('WH-FG',   'Finished Goods',  'Bengaluru', 'Finished goods'),
   ('WH-QC',   'Quality Hold',    'Bengaluru', 'Quarantine');
 
+-- price = per standard piece (one sheet / one bar); a cut piece is charged pro rata
 insert into supplier_prices (supplier_code, item_code, price, lead_time_days) values
-  ('S-2001', 'RM-301', 420, 10), ('S-2002', 'RM-302', 185, 7), ('S-2003', 'RM-303', 2.5, 3),
-  ('S-2004', 'RM-304', 1650, 21), ('S-2005', 'RM-401', 780, 14), ('S-2006', 'RM-402', 310, 30),
-  ('S-2006', 'RM-403', 95, 5), ('S-2002', 'RM-403', 102, 6);
+  ('S-2001', 'pl12', 39500, 10), ('S-2001', 'pl10', 33000, 10), ('S-2001', 'pl8', 26500, 10),
+  ('S-2002', 'TSR200x100x4.0', 21800, 7);
 
 -- Order-to-cash: quotation -> sales order -> demand (planning) -> shipment
 insert into quotations (no, customer_code, quote_date, valid_until, status) values
@@ -216,55 +230,39 @@ insert into quotations (no, customer_code, quote_date, valid_until, status) valu
 
 insert into sales_orders (no, customer_code, quotation_no, order_date, due_date, status) values
   ('SO-26-00008', 'C-1003', 'QT-26-00029', '2026-10-06', '2026-10-20', 'Shipped'),
-  ('SO-26-00012', 'C-1001', 'QT-26-00031', '2026-11-25', '2027-01-15', 'Confirmed'),
+  ('SO-26-00012', 'C-1001', 'QT-26-00031', '2026-11-25', '2027-02-15', 'Confirmed'),
   ('SO-26-00013', 'C-1002', 'QT-26-00032', '2026-11-28', '2027-01-25', 'Confirmed');
 
 insert into demand (id, customer_code, item_code, qty, due_date, sales_order_no) values
-  ('DEM-001', 'C-1001', 'FG-1001', 50, '2027-01-15', 'SO-26-00012'),
-  ('DEM-002', 'C-1002', 'FG-1002', 20, '2027-01-25', 'SO-26-00013');
+  ('DEM-001', 'C-1001', 'SR130', 500, '2027-02-15', 'SO-26-00012');
 
 insert into shipments (no, sales_order_no, customer_code, ship_date, warehouse, status) values
   ('SH-26-00004', 'SO-26-00008', 'C-1003', '2026-10-19', 'WH-FG', 'Shipped'),
   ('SH-26-00006', 'SO-26-00012', 'C-1001', '2027-01-14', 'WH-FG', 'Planned');
 
--- Procure-to-pay: requisition -> purchase order -> goods receipt
+-- Procure-to-pay: requisition -> purchase order -> goods receipt. Purchase orders and receipts come from MRP (src/demo).
 insert into purchase_requisitions (no, item_code, qty, need_date, requested_by, po_no, status) values
-  ('PR-26-00015', 'RM-303', 1000, '2026-12-11', 'Stores',      'PO-26-00003', 'Ordered'),
-  ('PR-26-00019', 'RM-302',   50, '2027-01-10', 'Maintenance', null,          'Draft'),
-  ('PR-26-00020', 'RM-403',   20, '2027-01-05', 'R&D lab',     null,          'Approved');
-
--- Received or not needed by the demo demand, so the MRP result (CLAUDE.md §7) is unchanged.
-insert into purchase_orders (order_no, supplier_code, item_code, qty, price, start_date, due_date, requisition_no, status) values
-  ('PO-26-00001', 'S-2005', 'RM-401',   40, 780, '2026-09-01', '2026-09-15', null,          'Received'),
-  ('PO-26-00002', 'S-2006', 'RM-402',   60, 310, '2026-08-20', '2026-09-19', null,          'Received'),
-  ('PO-26-00003', 'S-2003', 'RM-303', 1000, 2.5, '2026-12-08', '2026-12-11', 'PR-26-00015', 'Open');
-
-insert into goods_receipts (no, po_no, supplier_code, receipt_date, warehouse, status) values
-  ('GR-26-00007', 'PO-26-00001', 'S-2005', '2026-09-14', 'WH-MAIN', 'Posted'),
-  ('GR-26-00008', 'PO-26-00002', 'S-2006', '2026-09-18', 'WH-MAIN', 'Posted'),
-  ('GR-26-00011', 'PO-26-00003', 'S-2003', '2026-12-11', 'WH-MAIN', 'Draft');
+  ('PR-26-00019', 'pl8',  6000000, '2027-01-10', 'Maintenance', null, 'Draft'),
+  ('PR-26-00020', 'pl10', 3000000, '2027-01-05', 'Tool room',   null, 'Approved');
 
 insert into transfers (no, from_warehouse, to_warehouse, transfer_date, status) values
   ('TR-26-00003', 'WH-MAIN', 'WH-QC', '2026-11-30', 'Received'),
   ('TR-26-00004', 'WH-MAIN', 'WH-FG', '2026-12-12', 'Draft');
 
 insert into doc_lines (doc_no, line, item_code, qty, price) values
-  ('QT-26-00027', 1, 'FG-1002', 30, 13200),
-  ('QT-26-00029', 1, 'FG-1001',  6, 18500),
-  ('QT-26-00031', 1, 'FG-1001', 50, 18500),
-  ('QT-26-00032', 1, 'FG-1002', 20, 12900),
-  ('QT-26-00034', 1, 'FG-1002', 40, 12900), ('QT-26-00034', 2, 'RM-302', 40, 240),
-  ('QT-26-00035', 1, 'FG-1001', 12, 18500),
-  ('SO-26-00008', 1, 'FG-1001',  6, 18500),
-  ('SO-26-00012', 1, 'FG-1001', 50, 18500),
-  ('SO-26-00013', 1, 'FG-1002', 20, 12900),
-  ('SH-26-00004', 1, 'FG-1001',  6, 18500),
-  ('SH-26-00006', 1, 'FG-1001', 50, 18500),
-  ('GR-26-00007', 1, 'RM-401',  40, 780),
-  ('GR-26-00008', 1, 'RM-402',  60, 310),
-  ('GR-26-00011', 1, 'RM-303', 1000, 2.5),
-  ('TR-26-00003', 1, 'RM-301',  2, null),
-  ('TR-26-00004', 1, 'FG-1001', 10, null);
+  ('QT-26-00027', 1, 'SR130',  30, 13200),
+  ('QT-26-00029', 1, 'SR130',   6, 18500),
+  ('QT-26-00031', 1, 'SR130', 500, 18500),
+  ('QT-26-00032', 1, 'SR130',  20, 12900),
+  ('QT-26-00034', 1, 'SR130',  40, 12900),
+  ('QT-26-00035', 1, 'SR130',  12, 18500),
+  ('SO-26-00008', 1, 'SR130',   6, 18500),
+  ('SO-26-00012', 1, 'SR130', 500, 18500),
+  ('SO-26-00013', 1, 'SR130',  20, 12900),
+  ('SH-26-00004', 1, 'SR130',   6, 18500),
+  ('SH-26-00006', 1, 'SR130', 500, 18500),
+  ('TR-26-00003', 1, 'pl12', 6000000, null),
+  ('TR-26-00004', 1, 'SR130', 10, null);
 
 -- Read views: joins done here so the UI only formats --------------------------------------------
 
