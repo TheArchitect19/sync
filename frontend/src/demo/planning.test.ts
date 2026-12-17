@@ -1,71 +1,69 @@
 import { describe, expect, it, vi } from 'vitest'
 
-// Database replaced by small seed tables (same columns as db/demo.sql)
-const item = (code: string, item_type: string, lead_time_days: number) => ({ code, description: code, item_type, uom: 'EA', lead_time_days })
+// Database replaced by small seed tables (same columns as db/demo.sql): FG-1 = 2 plate parts + 1 tube part
 const TABLES: Record<string, unknown[]> = {
-  items: [item('FG-1', 'Make', 5), item('RM-1', 'Buy', 10)],
-  bom_lines: [{ parent_code: 'FG-1', component_code: 'RM-1', qty_per: 2 }],
-  stock: [{ item_code: 'RM-1', warehouse: 'WH', on_hand: 5 }],
+  items: [
+    { code: 'FG-1', description: 'Frame', item_type: 'Make', uom: 'EA', lead_time_days: 5 },
+    { code: 'p1', description: 'pl*100', item_type: 'Make', uom: 'EA', lead_time_days: 0 },
+    { code: 't1', description: 'T 600', item_type: 'Make', uom: 'EA', lead_time_days: 0 },
+    { code: 'PL', description: 'Plate', item_type: 'Buy', uom: 'mm²', lead_time_days: 0, std_length: 1000, std_width: 1000, std_thickness: 10 },
+    { code: 'T', description: 'Tube', item_type: 'Buy', uom: 'mm', lead_time_days: 0, std_length: 1000, std_thickness: 4 },
+  ],
+  bom_lines: [
+    { parent_code: 'FG-1', component_code: 'p1', qty_per: 2, material: 'PL', thickness: 10, width: 100, length: 100, wastage: 0, cut_allowance: 0 },
+    { parent_code: 'FG-1', component_code: 't1', qty_per: 1, material: 'T', thickness: 4, width: 1, length: 600, wastage: 0, cut_allowance: 0 },
+  ],
+  stock: [{ item_code: 'PL', warehouse: 'WH', on_hand: 0 }],
   v_demand: [{ id: 'D1', customer_name: 'Acme', item_code: 'FG-1', qty: 10, due_date: '2099-01-31' }],
-  v_purchase_orders: [{ order_no: 'PO-26-00007', item_code: 'RM-1', qty: 3, status: 'Received' }],
-  v_supplier_prices: [{ supplier_code: 'S-1', supplier_name: 'Supplier One', item_code: 'RM-1', price: 2 }],
-  v_goods_receipts: [],
+  v_supplier_prices: [
+    { supplier_code: 'S-1', supplier_name: 'Supplier One', item_code: 'PL', price: 50, lead_time_days: 10 },
+    { supplier_code: 'S-1', supplier_name: 'Supplier One', item_code: 'T', price: 20, lead_time_days: 7 },
+  ],
+  suppliers: [{ code: 'S-1', name: 'Supplier One' }],
 }
 vi.mock('@/lib/db', () => ({ fetchRows: async (t: string) => TABLES[t] }))
 
 const { loadPlanning, planning, planningRows, planningState } = await import('./planning')
+const rows = (source: string) => planningRows(planningState(), source)!
+const onHand = (code: string) => planningState().stock.filter((x) => x.item_code === code).reduce((n, x) => n + Number(x.on_hand), 0)
 
 describe('planning store', () => {
-  it('loads, runs MRP, releases, and flags uploads as out of date', async () => {
+  it('runs MRP, releases one purchase order per supplier with its lines and amounts', async () => {
     await loadPlanning()
-    expect(planningState().status).toBe('ready')
-
     const run = planning.runMrp()
-    expect(run).toMatchObject({ id: 'RUN-001', production: 1, purchase: 1, exceptions: 0 })
-    const rm = planningState().orders.find((o) => o.item_code === 'RM-1')!
-    expect(rm).toMatchObject({ gross: 20, from_stock: 5, qty: 15 })
+    expect(run).toMatchObject({ id: 'RUN-001', production: 1, purchase: 2, exceptions: 0 })
 
-    expect(planning.release([rm.id])).toEqual({ Production: 0, Purchase: 1 })
-    // earlier orders first; numbering continues after them; supplier and amount from the cheapest price
-    expect(planningRows(planningState(), 'purchase_orders')).toMatchObject([
-      { order_no: 'PO-26-00007' },
-      { order_no: expect.stringMatching(/^PO-\d\d-00008$/), planned_order: rm.id, supplier_code: 'S-1', amount: 30 },
+    const planned = planningState().orders
+    expect(planned.find((o) => o.item_code === 'PL')!.buy).toEqual([{ thickness: 10, width: 200, length: 1000, count: 1, cut: true }])
+    expect(planned.find((o) => o.item_code === 'T')!.buy!.map((b) => [b.count, b.length])).toEqual([[9, 1000], [1, 600]])
+
+    expect(planning.release(planned.map((o) => o.id))).toEqual({ Production: 1, Purchase: 1 })
+    const [po] = rows('purchase_orders')
+    expect(po).toMatchObject({ order_no: expect.stringMatching(/^PO-\d\d-00001$/), supplier_code: 'S-1', materials: 'PL, T', lines_count: 3, amount: 202 })
+    expect(rows('purchase_order_lines').map((l) => [l.item_code, l.size, l.count, l.measure, l.amount])).toEqual([
+      ['PL', 'Cut to size', 1, 200000, 10], ['T', 'Standard', 9, 9000, 180], ['T', 'Cut to size', 1, 600, 12],
     ])
-
-    planning.importStock([{ item_code: 'RM-1', warehouse: 'WH', on_hand: 50 }])
-    expect(planningState().stale).toBe('Stock uploaded')
-    expect(planningRows(planningState(), 'v_demand')).toMatchObject([{ id: 'D1', status: 'Open' }])
-
-    planning.runMrp() // released PO and new stock cover RM-1: no new purchase
-    expect(planningState().stale).toBeNull()
-    expect(planningState().orders.filter((o) => o.item_code === 'RM-1' && o.status === 'Planned')).toHaveLength(0)
   })
 
-  it('receives a purchase (GRN adds stock), completes and closes production, then the demand is ready to ship', () => {
-    const onHand = (code: string) => planningState().stock.filter((x) => x.item_code === code).reduce((n, x) => n + Number(x.on_hand), 0)
-    const po = planningState().orders.find((o) => o.item_code === 'RM-1' && o.status === 'Released')!
-    const fg = planningState().orders.find((o) => o.item_code === 'FG-1' && o.status === 'Planned')!
-    planning.release([fg.id])
-    const mo = planningState().orders.find((o) => o.id === fg.id)!.order_no!
+  it('receives the purchase order (stock in mm² / mm), completes production, demand ready to ship', () => {
+    const mo = String(rows('production_orders')[0].order_no)
+    expect(() => planning.complete(mo)).toThrow(/PL needs 200000, has 0/)
 
-    planning.importStock([{ item_code: 'RM-1', warehouse: 'WH', on_hand: 5 }]) // back to too little for 10 x 2
-    expect(() => planning.complete(mo)).toThrow(/RM-1 needs 20, has 5/)
-
-    const grn = planning.receive(po.order_no!)
-    expect(grn).toMatch(/^GR-\d\d-00001$/)
-    expect(onHand('RM-1')).toBe(20)
-    expect(planningRows(planningState(), 'v_goods_receipts')).toMatchObject([{ no: grn, po_no: po.order_no, item_code: 'RM-1', qty: 15, status: 'Posted' }])
-    expect(() => planning.receive(po.order_no!)).toThrow(/cannot be received/)
-
-    planning.runMrp() // received and released orders are kept; nothing new is needed
-    expect(planningState().orders.filter((o) => o.status === 'Planned')).toHaveLength(0)
-    expect(planningRows(planningState(), 'v_demand')).toMatchObject([{ status: 'Planned' }])
+    const po = String(rows('purchase_orders')[0].order_no)
+    expect(planning.receive(po)).toMatch(/^GR-\d\d-00001$/)
+    expect([onHand('PL'), onHand('T')]).toEqual([200000, 9600])
+    expect(() => planning.receive(po)).toThrow(/cannot be received/)
 
     planning.complete(mo)
-    expect(onHand('RM-1')).toBe(0)
-    expect(onHand('FG-1')).toBe(10)
-    expect(planningRows(planningState(), 'v_demand')).toMatchObject([{ status: 'Ready to ship' }])
+    expect([onHand('PL'), onHand('T'), onHand('FG-1')]).toEqual([0, 3600, 10])
+    expect(rows('v_demand')).toMatchObject([{ status: 'Ready to ship' }])
     planning.close(mo)
-    expect(planningRows(planningState(), 'production_orders')).toMatchObject([{ order_no: mo, status: 'Closed' }])
+    expect(rows('production_orders')).toMatchObject([{ order_no: mo, status: 'Closed' }])
+  })
+
+  it('flags uploads as out of date; stock shows standard pieces', () => {
+    planning.importStock([{ item_code: 'PL', warehouse: 'WH', on_hand: 2500000 }])
+    expect(planningState().stale).toBe('Stock uploaded')
+    expect(rows('v_stock').find((r) => r.item_code === 'PL')).toMatchObject({ std_pieces: 2.5 })
   })
 })

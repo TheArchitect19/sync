@@ -11,7 +11,7 @@ import { DataState, Empty, PageHeader } from '@/components/ui/page'
 import { toast } from '@/components/ui/toast'
 import { SearchBox } from '@/sessions/list-session'
 import { cn } from '@/lib/cn'
-import { ItemCell, KindTag, OrderStatus, StaleBanner } from './parts'
+import { ItemCell, KindTag, OrderStatus, StaleBanner, buyText } from './parts'
 import { OrderPanel } from './order-panel'
 
 type Chip = 'all' | 'Production' | 'Purchase' | 'exceptions' | 'released'
@@ -33,16 +33,19 @@ export function PlannedOrders() {
   const release = (ids: string[]) => {
     const n = planning.release(ids)
     setSelected(new Set())
-    toast(`Released ${n.Production} production and ${n.Purchase} purchase order(s). See Production / Purchase Orders.`)
+    toast(`Released ${n.Production} production and ${n.Purchase} purchase order(s), one per supplier. See Production / Purchase Orders.`)
   }
 
   const fields: FieldDef<PlannedOrder>[] = [
     { key: 'id', label: 'Planned order' },
     { key: 'item_code', label: 'Item', render: (o) => <ItemCell code={o.item_code} description={o.description} /> },
     { key: 'kind', label: 'Type', render: (o) => <KindTag kind={o.kind} /> },
+    { key: 'level', label: 'Level', type: 'number', render: (o) => (o.kind === 'Production' ? o.level : '') },
     { key: 'gross', label: 'Required', type: 'number' },
     { key: 'from_stock', label: 'From stock', type: 'number', render: (o) => (o.from_stock ? `−${fmtNum(o.from_stock)}` : '0') },
-    { key: 'qty', label: 'To order', type: 'number', render: (o) => <><b>{fmtNum(o.qty)}</b> <span className="text-[11px] text-faint">{o.uom}</span></> },
+    { key: 'qty', label: 'To make / buy', type: 'number', render: (o) => <><b>{fmtNum(o.qty)}</b> <span className="text-[11px] text-faint">{o.uom}</span></> },
+    { key: 'buy', label: 'Supplier gets (mm)', render: (o) => buyText(o) },
+    { key: 'supplier_name', label: 'Supplier' },
     { key: 'start_date', label: 'Order / start by', type: 'date', render: (o) => <span className={cn(o.exception && o.status === 'Planned' && 'font-semibold text-bad')}>{fmtDate(o.start_date)}</span> },
     { key: 'due_date', label: 'Needed by', type: 'date' },
     { key: 'peg', label: 'For' },
@@ -77,7 +80,7 @@ export function PlannedOrders() {
     <div className="flex h-full flex-col">
       <PageHeader
         title="Planned Orders"
-        subtitle={`${last.id} · ${last.at} · Plan MAIN · Lot-for-lot`}
+        subtitle={`${last.id} · ${last.at} · Plan MAIN · Plates by area, tubes by nesting`}
         actions={<Button onClick={() => open('planning.mrp-run')}><RefreshCw /> Re-run MRP</Button>}
       />
       <StaleBanner why={s.stale} onRun={() => open('planning.mrp-run')} />
@@ -126,6 +129,7 @@ export function PlannedOrders() {
           order={s.orders.find((o) => o.id === focus)}
           orders={s.orders}
           demand={s.demand}
+          items={s.items}
           onRelease={(id) => release([id])}
           onClose={() => setFocus(null)}
           onOpenBom={() => open('mfg.bills-of-material')}

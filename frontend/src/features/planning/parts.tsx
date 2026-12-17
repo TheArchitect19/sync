@@ -1,6 +1,7 @@
 import { Factory, ShoppingCart, TriangleAlert, CircleCheck } from 'lucide-react'
 import type { PlannedOrder } from '@/demo/mrp'
 import { RecordLink } from '@/components/ui/data-grid'
+import { fmtNum } from '@/lib/format'
 import { Tag } from '@/components/ui/tag'
 
 export function KindTag({ kind }: { kind: PlannedOrder['kind'] }) {
@@ -32,6 +33,11 @@ export function OrderStatus({ order }: { order: PlannedOrder }) {
       </Tag>
     )
   return <Tag tone="info">Planned</Tag>
+}
+
+/** What a planned purchase buys: "9 × 4000×1500 + 1 × 4000×874 cut". */
+export function buyText(o: PlannedOrder) {
+  return (o.buy ?? []).map((p) => `${fmtNum(p.count)} × ${[p.length, p.width].filter(Boolean).map(fmtNum).join('×')}${p.cut ? ' cut' : ''}`).join(' + ')
 }
 
 export function ItemCell({ code, description }: { code: string; description: string }) {

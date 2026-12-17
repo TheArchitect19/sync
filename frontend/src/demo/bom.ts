@@ -1,7 +1,17 @@
 // BOM structure for the tree view. Pure: no state, no UI. Works on v_bom_lines rows.
 import type { BomLine } from './mrp'
 
-export type BomViewLine = BomLine & { component_description?: string; uom?: string; component_type?: string; lead_time_days?: number }
+export type BomViewLine = BomLine & {
+  component_description?: string
+  uom?: string
+  component_type?: string
+  lead_time_days?: number
+  landed_per_fg?: number
+  net_per_fg?: number
+  std_length?: number | null
+  std_width?: number | null
+  std_thickness?: number | null
+}
 export type TreeRow = BomViewLine & { id: string; level: number; total: number }
 
 /** Parents that are not a component of anything: the finished goods. */
@@ -11,8 +21,8 @@ export function topLevelParents(lines: BomLine[]): string[] {
 }
 
 /** Every component under `root`, depth first, with level and quantity per one root (`total`). Stops at cycles. */
-export function explodeBom(lines: BomViewLine[], root: string): TreeRow[] {
-  const rows: TreeRow[] = []
+export function explodeBom<T extends BomLine>(lines: T[], root: string): (T & { id: string; level: number; total: number })[] {
+  const rows: (T & { id: string; level: number; total: number })[] = []
   const walk = (parent: string, level: number, mult: number, path: Set<string>) => {
     for (const l of lines.filter((x) => x.parent_code === parent)) {
       const total = mult * l.qty_per

@@ -1,14 +1,16 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { fetchRows } from '@/lib/db'
-import { runMrp, type BomLine, type Demand, type Item, type PlannedOrder, type StockLine } from './mrp'
-import type { BomRecord } from './import'
+import { byLength, footprint, netPerFg, pieceMeasure, runMrp, stdMeasure, type BomLine, type Demand, type Item, type PlannedOrder, type StockLine, type SupplierPrice } from './mrp'
+import { clean } from './nesting'
+import { FORMATS, checkBom, checkDemand, sheetRows, type BomRecord } from './import'
+import { printPurchaseOrder } from './po-document'
+import { SAMPLE_BOM, SAMPLE_DEMAND, SAMPLE_PRICES, SAMPLE_SUPPLIERS } from './sample'
 
-// The MRP demo's in-browser "backend": inputs load from Supabase once; uploads, MRP runs and releases
-// live here (a page refresh starts again from Supabase). Components only read state and call actions.
+// The MRP demo's in-browser "backend": inputs load from the demo database once; uploads, MRP runs, releases,
+// receipts and completions live here (a page refresh starts again). Components only read state and call actions.
 
 type Row = Record<string, unknown>
-interface SupplierPrice { supplier_code: string; supplier_name: string; item_code: string; price: number }
-
+export interface Supplier { code: string; name: string; city?: string; state?: string; payment_terms?: string }
 export interface Run { id: string; at: string; production: number; purchase: number; exceptions: number; demandIds: string[] }
 
 interface State {
@@ -19,15 +21,16 @@ interface State {
   stock: StockLine[]
   demand: Demand[]
   orders: PlannedOrder[]
-  purchases: Row[] // earlier purchase orders from the database; MRP releases are added after them
-  receipts: Row[] // goods receipts (GRN): earlier ones from the database, then those posted here
-  prices: SupplierPrice[] // cheapest first: a released purchase goes to the first supplier of its item
+  receipts: Row[] // goods receipts (GRN) posted here
+  prices: SupplierPrice[] // cheapest first: a material is bought from the first supplier of its item
+  suppliers: Supplier[]
   runs: Run[]
   stale: string | null // why the last run is out of date
   log: { at: string; text: string }[]
 }
 
-let state: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], orders: [], purchases: [], receipts: [], prices: [], runs: [], stale: null, log: [] }
+const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], orders: [], receipts: [], prices: [], suppliers: [], runs: [], stale: null, log: [] }
+let state: State = EMPTY
 const seq = { planned: 0, MO: 0, PO: 0, GR: 0, run: 0 }
 const listeners = new Set<() => void>()
 
@@ -46,7 +49,7 @@ function set(next: Partial<State>, logText?: string) {
 
 let loading: Promise<void> | null = null
 
-/** Loads the inputs from Supabase once (later calls reuse the first load). */
+/** Loads the inputs from the demo database once (later calls reuse the first load). */
 export function loadPlanning() {
   if (loading) return loading
   set({ status: 'loading' })
@@ -55,17 +58,16 @@ export function loadPlanning() {
     fetchRows<BomLine>('bom_lines', 'id'),
     fetchRows<StockLine>('stock', 'item_code'),
     fetchRows<Demand>('v_demand', 'id'),
-    fetchRows<Row>('v_purchase_orders', 'order_no'),
     fetchRows<SupplierPrice>('v_supplier_prices', 'price'),
-    fetchRows<Row>('v_goods_receipts', 'no'),
+    fetchRows<Supplier>('suppliers', 'code'),
   ]).then(
-    ([items, bom, stock, demand, purchases, prices, receipts]) => {
-      const last = (rows: Row[], key: string) => Math.max(0, ...rows.map((r) => Number(String(r[key]).slice(-5)) || 0))
-      seq.PO = last(purchases, 'order_no')
-      seq.GR = last(receipts, 'no')
-      set({ status: 'ready', items, bom, stock, demand, purchases, receipts, prices }, `Loaded ${items.length} items, ${bom.length} BOM lines and ${demand.length} demand lines`)
+    ([items, bom, stock, demand, prices, suppliers]) =>
+      set({ status: 'ready', items, bom, stock, demand, prices, suppliers }, `Loaded ${items.length} items, ${bom.length} BOM lines and ${demand.length} demand lines`),
+    (e: Error) => {
+      // No demo database (e.g. no .env.local): start from the built-in sample so the MRP can still be shown
+      set({ status: 'ready' }, `Demo database not reachable (${e.message})`)
+      planning.loadSample()
     },
-    (e: Error) => set({ status: 'error', error: e.message }),
   )
   return loading
 }
@@ -95,7 +97,7 @@ const onHand = (code: string) => state.stock.filter((s) => s.item_code === code)
 function addStock(stock: StockLine[], code: string, qty: number, warehouse?: string): StockLine[] {
   const i = stock.findIndex((s) => s.item_code === code && (!warehouse || s.warehouse === warehouse))
   if (i < 0) return [...stock, { item_code: code, warehouse: warehouse ?? 'WH-MAIN', on_hand: qty }]
-  return stock.map((s, j) => (j === i ? { ...s, on_hand: Number(s.on_hand) + qty } : s))
+  return stock.map((s, j) => (j === i ? { ...s, on_hand: clean(Number(s.on_hand) + qty) } : s))
 }
 
 /** Takes from the item's stock lines in order (the caller checks there is enough). */
@@ -104,15 +106,12 @@ function takeStock(stock: StockLine[], code: string, qty: number): StockLine[] {
   return stock.map((s) => {
     if (s.item_code !== code || left <= 0) return s
     const take = Math.min(left, Number(s.on_hand))
-    left -= take
-    return { ...s, on_hand: Number(s.on_hand) - take }
+    left = clean(left - take)
+    return { ...s, on_hand: clean(Number(s.on_hand) - take) }
   })
 }
 
-const supplierOf = (code: string) => {
-  const p = state.prices.find((x) => x.item_code === code)
-  return { supplier_code: p?.supplier_code, supplier_name: p?.supplier_name }
-}
+const purchasesOf = (poNo: string) => state.orders.filter((o) => o.kind === 'Purchase' && o.order_no === poNo)
 
 export const planning = {
   runMrp(): Run {
@@ -132,56 +131,70 @@ export const planning = {
     return run
   },
 
-  /** Planned -> released production (MO-) or purchase (PO-) order. Returns how many of each. */
+  /** Planned -> released. One production order (MO-) per planned production; one purchase order (PO-) per supplier. */
   release(ids: string[]) {
     const year = today().slice(2, 4)
     const count = { Production: 0, Purchase: 0 }
+    const poOf = new Map<string, string>() // supplier -> PO number in this release
     const orders = state.orders.map((o) => {
       if (!ids.includes(o.id) || o.status !== 'Planned') return o
-      count[o.kind]++
-      const no = o.kind === 'Production' ? `MO-${year}-${pad(++seq.MO, 5)}` : `PO-${year}-${pad(++seq.PO, 5)}`
+      let no: string
+      if (o.kind === 'Production') {
+        no = `MO-${year}-${pad(++seq.MO, 5)}`
+        count.Production++
+      } else {
+        const key = o.supplier_code ?? ''
+        if (!poOf.has(key)) {
+          poOf.set(key, `PO-${year}-${pad(++seq.PO, 5)}`)
+          count.Purchase++
+        }
+        no = poOf.get(key)!
+      }
       return { ...o, status: 'Released' as const, order_no: no }
     })
     set({ orders }, `Released ${count.Production} production and ${count.Purchase} purchase order(s)`)
     return count
   },
 
-  /** Goods receipt (GRN) for a purchase order: posts its draft receipt or a new one and adds the stock. Returns the GRN number. */
+  /** Goods receipt (GRN) for a whole purchase order: every line's material goes into stock. Returns the GRN number. */
   receive(poNo: string) {
-    const mrp = state.orders.find((o) => o.kind === 'Purchase' && o.order_no === poNo)
-    const earlier = state.purchases.find((p) => p.order_no === poNo)
-    const po = (mrp as unknown as Row | undefined) ?? earlier
-    if (!po || !['Open', 'Released'].includes(String(po.status)))
-      throw new Error(`Purchase order ${poNo} cannot be received while it is ${String(po?.status ?? 'unknown')}`)
-    const code = String(po.item_code)
-    const qty = Number(po.qty)
-    const draft = state.receipts.find((r) => r.po_no === poNo && r.status === 'Draft')
-    const warehouse = String(draft?.warehouse ?? state.stock.find((s) => s.item_code === code)?.warehouse ?? 'WH-MAIN')
-    const supplier = mrp ? supplierOf(code) : { supplier_code: earlier?.supplier_code, supplier_name: earlier?.supplier_name }
-    const no = String(draft?.no ?? `GR-${today().slice(2, 4)}-${pad(++seq.GR, 5)}`)
-    const grn: Row = { ...supplier, ...draft, no, po_no: poNo, receipt_date: today(), warehouse, status: 'Posted' }
+    const lines = purchasesOf(poNo)
+    if (!lines.length || lines.some((o) => o.status !== 'Released'))
+      throw new Error(`Purchase order ${poNo} cannot be received while it is ${lines[0]?.status ?? 'unknown'}`)
+    const no = `GR-${today().slice(2, 4)}-${pad(++seq.GR, 5)}`
+    let stock = state.stock
+    for (const o of lines) {
+      const warehouse = stock.find((s) => s.item_code === o.item_code)?.warehouse
+      stock = addStock(stock, o.item_code, clean((o.buy ?? []).reduce((n, p) => n + pieceMeasure(p), 0)), warehouse)
+    }
+    const grn: Row = {
+      no, po_no: poNo, supplier_code: lines[0].supplier_code, supplier_name: lines[0].supplier_name, receipt_date: today(),
+      warehouse: stock.find((s) => s.item_code === lines[0].item_code)?.warehouse, materials: lines.map((o) => o.item_code).join(', '), status: 'Posted',
+    }
     set(
-      {
-        receipts: draft ? state.receipts.map((r) => (r === draft ? grn : r)) : [...state.receipts, grn],
-        stock: addStock(state.stock, code, qty, warehouse),
-        orders: state.orders.map((o) => (o === mrp ? { ...o, status: 'Received' as const } : o)),
-        purchases: state.purchases.map((p) => (p === earlier ? { ...p, status: 'Received' } : p)),
-      },
-      `${no}: received ${qty} ${code} against ${poNo}`,
+      { receipts: [...state.receipts, grn], stock, orders: state.orders.map((o) => (lines.includes(o) ? { ...o, status: 'Received' as const } : o)) },
+      `${no}: received ${lines.map((o) => o.item_code).join(', ')} against ${poNo}`,
     )
     return no
   },
 
-  /** Production order done: issues its BOM components from stock and adds the made quantity. */
+  /** Production order done: issues cut parts and raw material (Actual) or sub-assemblies, and adds the made quantity. */
   complete(moNo: string) {
     const mo = state.orders.find((o) => o.kind === 'Production' && o.order_no === moNo)
     if (!mo || mo.status !== 'Released') throw new Error(`Production order ${moNo} cannot be completed while it is ${mo?.status ?? 'unknown'}`)
-    const need = state.bom.filter((b) => b.parent_code === mo.item_code).map((b) => ({ code: b.component_code, qty: Number(b.qty_per) * mo.qty }))
-    const short = need.filter((n) => onHand(n.code) < n.qty)
+    const need = new Map<string, number>()
+    const add = (code: string, qty: number) => qty > 0 && need.set(code, clean((need.get(code) ?? 0) + qty))
+    for (const l of mo.lines ?? []) {
+      if (l.material) {
+        add(l.part, l.from_stock)
+        add(l.material, l.actual)
+      } else add(l.part, l.pieces)
+    }
+    const short = [...need].filter(([code, qty]) => onHand(code) < qty)
     if (short.length)
-      throw new Error(`Not enough stock to complete ${moNo}: ${short.map((n) => `${n.code} needs ${n.qty}, has ${onHand(n.code)}`).join('; ')}. Receive or make these first.`)
-    const stock = addStock(need.reduce((st, n) => takeStock(st, n.code, n.qty), state.stock), mo.item_code, mo.qty)
-    set({ stock, orders: state.orders.map((o) => (o === mo ? { ...o, status: 'Completed' as const } : o)) }, `${moNo}: ${mo.qty} ${mo.item_code} made, components issued`)
+      throw new Error(`Not enough stock to complete ${moNo}: ${short.map(([code, qty]) => `${code} needs ${qty}, has ${onHand(code)}`).join('; ')}. Receive or make these first.`)
+    const stock = addStock([...need].reduce((st, [code, qty]) => takeStock(st, code, qty), state.stock), mo.item_code, mo.qty)
+    set({ stock, orders: state.orders.map((o) => (o === mo ? { ...o, status: 'Completed' as const } : o)) }, `${moNo}: ${mo.qty} ${mo.item_code} made, material issued`)
   },
 
   /** Completed production order -> Closed. */
@@ -191,15 +204,48 @@ export const planning = {
     set({ orders: state.orders.map((o) => (o === mo ? { ...o, status: 'Closed' as const } : o)) }, `${moNo} closed`)
   },
 
+  /** Purchase order as a printable document (the browser's print dialog saves it as PDF). */
+  print(poNo: string) {
+    const lines = purchasesOf(poNo)
+    if (!lines.length) throw new Error(`Purchase order ${poNo} was not found`)
+    const header = planningRows(state, 'purchase_orders')!.find((r) => r.order_no === poNo)!
+    const supplier = state.suppliers.find((s) => s.code === header.supplier_code)
+    printPurchaseOrder(header, planningRows(state, 'purchase_order_lines')!.filter((r) => r.order_no === poNo), supplier)
+  },
+
+  /** The client's sample (SR130 BOM + demand, test suppliers if none are loaded), through the normal upload checks. */
+  loadSample() {
+    const bom = checkBom(sheetRows(SAMPLE_BOM, FORMATS.bom.columns), state)
+    const bad = bom.find((r) => r.error)
+    if (bad) throw new Error(`Sample BOM row ${bad.line}: ${bad.error}`)
+    planning.importBom(bom.map((r) => r.record))
+    planning.importDemand(checkDemand(sheetRows(SAMPLE_DEMAND, FORMATS.demand.columns), state).map((r) => r.record))
+    if (!state.prices.length) set({ prices: SAMPLE_PRICES, suppliers: SAMPLE_SUPPLIERS })
+    set({}, 'Sample data loaded: SR130 Beam BOM (7 parts) and demand DEM-001 for 500')
+  },
+
   importBom(records: BomRecord[]) {
     const byCode = new Map(state.items.map((i) => [i.code, i]))
-    records.forEach((r) => byCode.set(r.item.code, r.item))
+    records.flatMap((r) => r.items).forEach((i) => byCode.set(i.code, i))
     const lines = records.flatMap((r) => r.line ?? [])
     const parents = new Set(lines.map((l) => l.parent_code))
     set(
       { items: [...byCode.values()], bom: [...state.bom.filter((b) => !parents.has(b.parent_code)), ...lines], stale: outOfDate('BOM uploaded') },
       `BOM uploaded: ${records.length} rows`,
     )
+  },
+
+  /** One new demand line for a finished good that has a BOM. Same checks as the upload. */
+  addDemand(values: Record<string, string>) {
+    const [row] = checkDemand([{ 'Demand ID': values.id, Customer: values.customer_name, 'FG Code': values.item_code, Quantity: values.qty, 'Due date': values.due_date }], state)
+    const error =
+      row.error ??
+      (state.demand.some((d) => d.id === row.record.id) ? `Demand ID ${row.record.id} already exists`
+      : !finishedGoods(state.bom).includes(row.record.item_code) ? `${row.record.item_code} has no bill of materials`
+      : undefined)
+    if (error) throw new Error(error)
+    set({ demand: [...state.demand, row.record], stale: outOfDate('Demand added') }, `Demand ${row.record.id} added: ${row.record.item_code} × ${row.record.qty}`)
+    return row.record.id
   },
 
   importDemand(demand: Demand[]) {
@@ -213,21 +259,64 @@ export const planning = {
   },
 }
 
-/** Rows for list sessions whose source lives here (same columns as the Supabase views). */
-export function planningRows(s: State, source: string): Record<string, unknown>[] | undefined {
+/** Items that are a parent in the BOM but not a component of anything. */
+const finishedGoods = (bom: BomLine[]) => {
+  const used = new Set(bom.map((b) => b.component_code))
+  return [...new Set(bom.map((b) => b.parent_code))].filter((p) => !used.has(p)).sort()
+}
+
+export interface FormField { key: string; label: string; type: 'text' | 'number' | 'date' | 'select'; value?: string; options?: { value: string; label: string }[]; suggest?: string[] }
+export interface CreateForm { title: string; save: string; fields: FormField[]; create: (values: Record<string, string>) => string }
+
+/** New-record forms the planning store supports, by source (the real API will describe these the same way). */
+export function planningForm(s: State, source: string): CreateForm | undefined {
+  if (source !== 'v_demand') return undefined
   const itemOf = new Map(s.items.map((i) => [i.code, i]))
-  const released = (kind: PlannedOrder['kind']) =>
-    s.orders.filter((o) => o.status !== 'Planned' && o.kind === kind).map((o) => ({ ...o, planned_order: o.id }))
+  const last = Math.max(0, ...s.demand.map((d) => Number(d.id.match(/(\d+)$/)?.[1] ?? 0)))
+  return {
+    title: 'New demand line',
+    save: 'Add demand line',
+    fields: [
+      { key: 'id', label: 'Demand ID', type: 'text', value: `DEM-${String(last + 1).padStart(3, '0')}` },
+      { key: 'customer_name', label: 'Customer', type: 'text', suggest: [...new Set(s.demand.map((d) => d.customer_name))] },
+      { key: 'item_code', label: 'Finished good', type: 'select', options: finishedGoods(s.bom).map((c) => ({ value: c, label: `${c} · ${itemOf.get(c)?.description ?? ''}` })) },
+      { key: 'qty', label: 'Quantity', type: 'number' },
+      { key: 'due_date', label: 'Due date', type: 'date' },
+    ],
+    create: (values) => planning.addDemand(values),
+  }
+}
+
+/** Size of one standard piece of a raw material (mm² or mm), or undefined for anything else. */
+function stdOf(item?: Item) {
+  if (!item?.std_length) return undefined
+  return stdMeasure(item, item.uom === 'mm')
+}
+
+/** Rows for list sessions whose source lives here (same columns as the database views). */
+export function planningRows(s: State, source: string): Row[] | undefined {
+  const itemOf = new Map(s.items.map((i) => [i.code, i]))
+  const released = (kind: PlannedOrder['kind']) => s.orders.filter((o) => o.status !== 'Planned' && o.kind === kind)
   switch (source) {
     case 'items':
-      return s.items as unknown as Record<string, unknown>[]
+      return s.items as unknown as Row[]
     case 'v_stock':
-      return s.stock.map((x) => ({ ...itemOf.get(x.item_code), ...x, id: `${x.item_code}@${x.warehouse}` }))
+      return s.stock.map((x) => {
+        const item = itemOf.get(x.item_code)
+        const std = stdOf(item)
+        return { ...item, ...x, id: `${x.item_code}@${x.warehouse}`, std_pieces: std ? Math.round((x.on_hand / std) * 100) / 100 : undefined }
+      })
     case 'v_bom_lines':
       return s.bom.map((b, i) => {
         const p = itemOf.get(b.parent_code)
         const c = itemOf.get(b.component_code)
-        return { id: i, ...b, parent_description: p?.description, component_description: c?.description, uom: c?.uom, component_type: c?.item_type, lead_time_days: c?.lead_time_days }
+        const m = b.material ? itemOf.get(b.material) : undefined
+        return {
+          id: i, ...b, parent_description: p?.description, component_description: b.description || c?.description,
+          uom: b.material ? (byLength(b) ? 'mm' : 'mm²') : c?.uom, component_type: b.material ? 'Part' : 'Sub-assembly',
+          lead_time_days: c?.lead_time_days, landed_per_fg: b.material ? clean(footprint(b) * b.qty_per) : undefined,
+          net_per_fg: b.material ? netPerFg(b) : undefined, std_length: m?.std_length, std_width: m?.std_width, std_thickness: m?.std_thickness,
+        }
       })
     case 'v_demand': {
       const planned = new Set(s.runs[0]?.demandIds)
@@ -237,39 +326,68 @@ export function planningRows(s: State, source: string): Record<string, unknown>[
       return s.demand.map((d) => ({ ...d, item_description: itemOf.get(d.item_code)?.description, uom: itemOf.get(d.item_code)?.uom, status: status(d.id) }))
     }
     case 'planned_orders':
-      return s.orders as unknown as Record<string, unknown>[]
+      return s.orders as unknown as Row[]
     case 'production_orders':
-      return released('Production')
-    case 'purchase_orders':
-      return [
-        ...s.purchases,
-        ...released('Purchase').map((o) => {
-          const p = s.prices.find((x) => x.item_code === o.item_code)
-          return { ...o, supplier_code: p?.supplier_code, supplier_name: p?.supplier_name, price: p?.price, amount: p ? p.price * o.qty : undefined }
-        }),
-      ]
-    case 'v_goods_receipts': {
-      // one purchase order = one item, so a receipt shows its order's item and quantity
-      const po = new Map<unknown, Row>([...s.purchases.map((p) => [p.order_no, p] as const), ...s.orders.map((o) => [o.order_no, o as unknown as Row] as const)])
-      return s.receipts.map((r) => {
-        const o = po.get(r.po_no)
-        const item = itemOf.get(String(o?.item_code))
-        return { ...r, item_code: o?.item_code, description: item?.description, qty: o?.qty, uom: item?.uom }
+      return released('Production').map((o) => ({ ...o, planned_order: o.id, lines_count: o.lines?.length ?? 0 }))
+    case 'production_order_lines':
+      return released('Production').flatMap((o) =>
+        (o.lines ?? []).map((l, i) => ({ ...l, id: `${o.order_no}-${i + 1}`, order_no: o.order_no, line: i + 1, wastage_pct: l.wastage * 100, estimate: null, scrap: null })),
+      )
+    case 'purchase_orders': {
+      const byNo = new Map<string, PlannedOrder[]>()
+      released('Purchase').forEach((o) => byNo.set(o.order_no!, [...(byNo.get(o.order_no!) ?? []), o]))
+      const lines = planningRows(s, 'purchase_order_lines')!
+      return [...byNo].map(([no, os]) => {
+        const amounts = lines.filter((l) => l.order_no === no).map((l) => l.amount as number | undefined)
+        return {
+          order_no: no, supplier_code: os[0].supplier_code, supplier_name: os[0].supplier_name ?? 'No supplier',
+          materials: os.map((o) => o.item_code).join(', '), lines_count: amounts.length,
+          amount: amounts.every((a) => a !== undefined) ? clean(amounts.reduce((n, a) => n + a!, 0)) : undefined,
+          start_date: os.map((o) => o.start_date).sort()[0], due_date: os.map((o) => o.due_date).sort()[0],
+          planned_order: os.map((o) => o.id).join(', '), status: os[0].status,
+        }
       })
     }
+    case 'purchase_order_lines': {
+      const n = new Map<string, number>()
+      return released('Purchase').flatMap((o) => {
+        const m = itemOf.get(o.item_code)
+        const std = stdOf(m)
+        return (o.buy ?? []).map((p) => {
+          const line = (n.get(o.order_no!) ?? 0) + 1
+          n.set(o.order_no!, line)
+          const measure = pieceMeasure(p)
+          const share = std ? measure / std : undefined // how many standard pieces this line is worth
+          return {
+            id: `${o.order_no}-${line}`, order_no: o.order_no, line, item_code: o.item_code, description: m?.description ?? o.item_code,
+            size: p.cut ? 'Cut to size' : 'Standard', thickness: p.thickness, width: p.width, length: p.length, count: p.count, measure, uom: o.uom,
+            price: o.price, amount: o.price != null && share !== undefined ? clean(o.price * share) : undefined,
+            weight_kg: m?.std_weight_kg && share !== undefined ? clean(m.std_weight_kg * share) : undefined,
+            due_date: o.due_date, planned_order: o.id,
+          }
+        })
+      })
+    }
+    case 'v_goods_receipts':
+      return s.receipts
   }
   return undefined
 }
 
-export const PLANNING_SOURCES = new Set(['items', 'v_stock', 'v_bom_lines', 'v_demand', 'planned_orders', 'production_orders', 'purchase_orders', 'v_goods_receipts'])
+export const PLANNING_SOURCES = new Set([
+  'items', 'v_stock', 'v_bom_lines', 'v_demand', 'planned_orders', 'production_orders', 'production_order_lines',
+  'purchase_orders', 'purchase_order_lines', 'v_goods_receipts',
+])
 
 // Status actions on the planning documents (entity `actions`, called through lib/api send)
 type Action = { from: string[]; run: (row: Row) => void; note: string }
 const ACTIONS: Record<string, Record<string, Action>> = {
-  purchase_orders: { receive: { from: ['Open', 'Released'], run: (r) => planning.receive(String(r.order_no)), note: 'See Goods Receipts and Stock On Hand.' } },
-  v_goods_receipts: { post: { from: ['Draft'], run: (r) => planning.receive(String(r.po_no)), note: 'See Stock On Hand.' } },
+  purchase_orders: {
+    receive: { from: ['Released'], run: (r) => planning.receive(String(r.order_no)), note: 'See Goods Receipts and Stock On Hand.' },
+    pdf: { from: ['Released', 'Received'], run: (r) => planning.print(String(r.order_no)), note: 'Choose "Save as PDF" in the print dialog.' },
+  },
   production_orders: {
-    complete: { from: ['Released'], run: (r) => planning.complete(String(r.order_no)), note: 'Components were issued and the made quantity added to Stock On Hand.' },
+    complete: { from: ['Released'], run: (r) => planning.complete(String(r.order_no)), note: 'Material was issued and the made quantity added to Stock On Hand.' },
     close: { from: ['Completed'], run: (r) => planning.close(String(r.order_no)), note: '' },
   },
 }
@@ -281,7 +399,6 @@ export function act(source: string, row: Row, action: string) {
   const a = ACTIONS[source]?.[action]
   if (!a || !canAct(source, row, action)) throw new Error(`${action} is not possible while the status is ${String(row.status)}`)
   a.run(row)
-  const key = source === 'v_goods_receipts' ? 'no' : 'order_no'
-  const now = planningRows(state, source)?.find((r) => r[key] === row[key])
+  const now = planningRows(state, source)?.find((r) => r.order_no === row.order_no)
   return { status: String(now?.status ?? ''), note: a.note }
 }

@@ -1,5 +1,6 @@
-import { CircleCheck, Clock, Factory, Info, Play, ShoppingCart, TriangleAlert, Upload } from 'lucide-react'
-import { usePlanning } from '@/demo/planning'
+import { CircleCheck, Clock, Factory, FileSpreadsheet, Info, Play, ShoppingCart, TriangleAlert, Upload } from 'lucide-react'
+import { planning, usePlanning } from '@/demo/planning'
+import { toast } from '@/components/ui/toast'
 import { fmtDate } from '@/lib/format'
 import { useOpenSession } from '@/lib/workspace'
 import { Button } from '@/components/ui/button'
@@ -34,6 +35,9 @@ export function Cockpit() {
         subtitle="Plant 1000 · Your planning workflow, step by step"
         actions={
           <>
+            <Button onClick={() => { planning.loadSample(); toast('Sample loaded: SR130 Beam BOM and demand DEM-001 × 500. Run MRP next.') }}>
+              <FileSpreadsheet /> Load sample data
+            </Button>
             <Button onClick={() => open('tools.data-import')}>
               <Upload /> Upload data
             </Button>

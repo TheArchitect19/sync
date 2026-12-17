@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
-import { RefreshCw, Search } from 'lucide-react'
+import { Plus, RefreshCw, Search } from 'lucide-react'
 import { ENTITIES, type FieldDef } from '@/entities'
-import { useApi } from '@/lib/api'
+import { useApi, useCreateForm } from '@/lib/api'
 import { useOpenSession } from '@/lib/workspace'
 import type { SessionDef } from '@/modules/define'
 import { Button } from '@/components/ui/button'
 import { DataGrid } from '@/components/ui/data-grid'
 import { DataState, PageHeader } from '@/components/ui/page'
+import { CreateDialog } from './create-dialog'
 import { RecordActions } from './record-actions'
 
 type Row = Record<string, unknown>
@@ -17,6 +18,8 @@ export function ListSession({ session, q: search }: { session: SessionDef; q?: s
   const { data, error, loading, reload } = useApi<Row>(entity.source, entity.key)
   const [q, setQ] = useState(search ?? '')
   const open = useOpenSession()
+  const form = useCreateForm(entity.source)
+  const [adding, setAdding] = useState(false)
 
   useEffect(() => {
     if (search !== undefined) setQ(search)
@@ -40,13 +43,21 @@ export function ListSession({ session, q: search }: { session: SessionDef; q?: s
         title={session.title}
         subtitle={entity.subtitle}
         actions={
-          reload && (
-            <Button onClick={reload} disabled={loading}>
-              <RefreshCw /> Refresh
-            </Button>
-          )
+          <>
+            {reload && (
+              <Button onClick={reload} disabled={loading}>
+                <RefreshCw /> Refresh
+              </Button>
+            )}
+            {form && (
+              <Button variant="primary" onClick={() => setAdding(true)}>
+                <Plus /> {form.save}
+              </Button>
+            )}
+          </>
         }
       />
+      {adding && form && <CreateDialog form={form} onClose={() => setAdding(false)} onCreated={() => setAdding(false)} />}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-surface">
         <div className="flex items-center gap-2 border-b border-line2 px-3 py-2">
           <SearchBox value={q} onChange={setQ} placeholder={`Search ${entity.plural.toLowerCase()}…`} />
