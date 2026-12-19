@@ -211,7 +211,7 @@ Legend after each session: **L** list (+ its detail record), **D** detail only, 
 | 6 | **Project** (`project`) | *Projects:* Projects L, WBS & Tasks L, Milestones L · *Control:* Project Budgets L, Project Costs L, Timesheets L · *Overview:* Project Dashboard B |
 | 7 | **Planning** (`planning`) | *Overview:* Planning Cockpit ★B · *Demand:* Customer Demand ★L, Demand Forecast L · *MRP:* MRP Run ★P, Planned Orders ★L, Exception Messages L, Pegging Explorer D · *Master Schedule:* Master Production Schedule L · *Capacity:* Resource Load B · *Settings:* Item Planning Data L, Planning Parameters S |
 | 8 | **Manufacturing** (`mfg`) | *Engineering:* Bills of Material ★L, Routings L, Operations L, Work Centers L, Engineering Changes L · *Production:* Production Orders ★L, Dispatch List L, Material Issue L, Production Reporting L · *Overview:* Production Dashboard B |
-| 9 | **Procurement** (`proc`) | *Overview:* Procurement Dashboard B · *Buying:* Purchase Requisitions L, RFQs L, Purchase Orders ★L, Purchase Contracts L · *Suppliers:* Supplier Price Lists L, Supplier Performance B · *Settings:* Procurement Parameters S |
+| 9 | **Procurement** (`proc`) | *Overview:* Procurement Dashboard B · *Buying:* Purchase Requisitions L, RFQs L, Purchase Orders ★L, Purchase Returns L, Purchase Contracts L · *Suppliers:* Supplier Price Lists L, Supplier Performance B · *Settings:* Procurement Parameters S |
 | 10 | **Warehousing** (`wh`) | *Stock:* Stock On Hand ★L, Stock Transactions L, Lots & Serials L · *Inbound:* Goods Receipts L, Put-away L · *Outbound:* Pick Lists L, Shipments L · *Internal:* Transfers L, Cycle Counts L, Stock Adjustments L · *Setup:* Warehouses L, Locations L |
 | 11 | **Freight** (`freight`) | *Transport:* Loads L, Shipments in Transit L, Tracking B · *Carriers:* Carriers L, Freight Rates L, Routes L · *Costs:* Freight Costs L |
 | 12 | **Service** (`service`) | *Customer Service:* Installed Base L, Service Contracts L, Service Orders L, Warranty Claims L · *Maintenance:* Maintenance Plans L, Maintenance Orders L · *Resources:* Technicians L |
@@ -333,7 +333,9 @@ interface EntityDef {
 ### 6.4 MRP engine (`demo/mrp.ts` + `demo/nesting.ts`, unit tested)
 
 Built from the client's BOM template (steel fabrication: beams and columns from plates and tubes). All sizes in mm.
-No number is hard-coded: standard sizes, wastage, cut allowance, stock, suppliers, prices and lead times are data.
+No number is hard-coded: standard sizes, cut allowance, stock, suppliers, prices and lead times are data.
+**Only whole standard pieces are bought** (never a cut piece) and **no wastage % is added**: what is left over goes to
+stock, and the client sends it back to the supplier with a purchase return (step 10).
 
 1. Sort demand by due date. Per demand: production qty = demand − FG stock.
 2. **Production orders, one per BOM level.** A BOM row with a raw material (`Parts`) is a part cut from it;
@@ -341,24 +343,25 @@ No number is hard-coded: standard sizes, wastage, cut allowance, stock, supplier
    starts. Sub-assemblies are listed (and made) before their parent.
 3. **Production order lines** (client sheet *Planned Production Order*): per part, `pieces = qty × order qty`,
    minus already-cut parts in stock; `landed per FG = (length + cut allowance) × qty × (width + cut allowance)`
-   (no width for a tube); `net per FG = landed × (1 + wastage)`; **Actual** = net per FG × pieces still to cut.
+   (no width for a tube); `net per FG = landed` (the BOM's Wastage column is read but not used); **Actual** = net per FG × pieces still to cut.
    *Estimate* and *Scrap* stay empty until processing is built.
 4. **Raw material** is totalled per material over all production orders, then stock is used first. Width empty
    or 1 = tube / section (by length, stock in mm); otherwise plate (by area, stock in mm²). Thickness only
    identifies the material; it is never converted.
-5. **Plates (by area):** whole standard sheets = floor(net ÷ std area); the rest is **one sheet of standard
-   length cut to the width still needed, rounded up to a whole mm** (never down: no shortage).
+5. **Plates (by area):** all parts of one material together, no gap or margin: sheets = **net ÷ std area, rounded up**
+   to whole sheets. The leftover area goes to stock.
 6. **Tubes (by length): nesting.** The real pieces (length + cut allowance) are packed longest first into
-   standard bars (stock bars first). Full bars are bought as standard; the least-used new bar is bought cut to
-   exactly what it uses. Offcut in the full bars is shown, never hidden. Wastage % is not added on top.
+   standard bars (stock bars first). Only whole bars are bought; the offcut is shown and goes to stock.
 7. **Purchases:** one planned purchase per material, needed when the first production order using it starts,
    ordered `supplier lead time` earlier from the cheapest supplier price. **Release** makes one purchase order
-   per supplier (`PO-26-00001`), a line per standard size and per cut piece. Price is per standard piece;
-   a cut piece is charged pro rata. Weight shows once the item has a standard piece weight.
+   per supplier (`PO-26-00001`), a line per standard size. Price is per standard piece. Weight shows once the item has a standard piece weight.
 8. Released orders count as supply on the next run; a re-run replaces only unreleased planned orders. Any
    upload after a run sets **out-of-date**. Receiving a PO adds its mm² / mm to stock; completing a
    production order issues cut parts and Actual material and adds the made item.
 9. The purchase order prints as a document (browser "Save as PDF", `demo/po-document.ts`).
+10. **Purchase return** (`RT-26-00001`): *Return leftover* on a received PO makes a return to the same supplier,
+    per material = stock not needed by released (not completed) production orders, at most what that PO delivered,
+    valued pro rata of the standard-piece price. *Send back* takes it out of stock. Session `proc.purchase-returns`.
 
 Planned dates are the planning engine's output, so they are not "estimated" dates in the
 `frontend/CLAUDE.md` sense. Label them *Order by*, *Start* and *Needed by*.
@@ -373,7 +376,7 @@ Planned dates are the planning engine's output, so they are not "estimated" date
 
 The header row is found automatically (title rows above it are skipped), so the client's own template uploads
 as is. A row's parent is the nearest row above it with one level less. Validation per row: missing level / item
-/ qty, wastage not 10% or 0.1, missing standard size, a piece that does not fit the standard size, two standard
+/ qty, missing standard size, a piece that does not fit the standard size, two standard
 sizes for one material, a sub-assembly with no rows below it, loops. Import is blocked while errors exist.
 
 ---
@@ -382,12 +385,12 @@ sizes for one material, a sub-assembly with no rows below it, loops. Import is b
 
 - The client's BOM template: `SR130` Beam (Make, LT 5) = 7 parts at level 1: `a2295` (tube TSR200x100x4.0,
   3825 mm × 1), `a2450` (tube, 242 × 2), `pl2938` (pl12, 207 × 250 × 1), `pl2939` (pl12, 135 × 207 × 1), `pl2940`
-  (pl10, 54 × 135 × 1), `pl2941` (pl12, 120 × 207 × 1), `pl2943` (pl8, 207 × 250 × 2). Wastage 0 on tubes, 10% on plates.
-- Standard sizes (test values until the client gives real ones): plates 4000 × 1500, tube 12000 mm.
+  (pl10, 54 × 135 × 1), `pl2941` (pl12, 120 × 207 × 1), `pl2943` (pl8, 207 × 250 × 2). The sheet shows Wastage 10% on plates; it is not used.
+- Standard sizes (client, 19-Dec-2026; per item later): plates 3000 × 1250 for pl8 / pl10 / pl12, tube 12000 mm (test value).
   Test suppliers: S-2001 plates (lead 10), S-2002 tube (lead 7). Stock 0.
 - Demand: `DEM-001` Apex Controls, SR130 × 500, due 15-Feb-2027.
-- Expected MRP result: 1 production order (500) and 4 purchases: pl12 9 × 4000×1500 + 1 × 4000×874,
-  pl8 9 + 1 × 4000×732, pl10 1 × 4000×1003, tube 180 × 12000 + 1 × 3388 (offcut 8,888 mm). `mrp.test.ts` checks this.
+- Expected MRP result: 1 production order (500) and 4 purchases: pl12 14 × 3000×1250 (13.94 needed),
+  pl8 14 (13.8), pl10 1 (0.97), tube 181 × 12000 (offcut 17,500 mm). `mrp.test.ts` checks this.
 - Customers, suppliers and every other name are invented. Never use real company data.
 
 ---
@@ -437,10 +440,11 @@ a start date in the past) · **Session** one screen opened in a tab.
   live in the browser until refresh. Purchase Orders = earlier orders from the database + MRP releases (supplier = cheapest price).
 - **Client demo mode (`src/modules/demo.ts`, `DEMO_ONLY = true` on `main`):** the app shows only the MRP story:
   Items, Data Import, Bills of Material, Customer Demand, Stock On Hand, MRP Run, Planned Orders, Production Orders,
-  Purchase Orders, Goods Receipts, Planning Cockpit. Hidden sessions stay in the code (their tabs, links and detail tabs
+  Purchase Orders, Purchase Returns, Goods Receipts, Planning Cockpit. Hidden sessions stay in the code (their tabs, links and detail tabs
   are hidden too). Set `DEMO_ONLY = false` to bring back the whole ERP. Branch `full-erp` is the snapshot from before.
   Execution lives in `demo/planning.ts`: *Receive (GRN)* on a purchase order posts a goods receipt and adds stock;
-  *Complete* on a production order issues its BOM components and adds the made item; *Close* follows. A demand is
+  *Complete* on a production order issues its BOM components and adds the made item; *Close* follows;
+  *Return leftover* on a received purchase order opens a purchase return, *Send back* takes it out of stock. A demand is
   *Ready to ship* once every order made for it is completed.
 - Prefer editing config (`modules/`, `entities/`, `mock/seed/`) over writing new components.
 - Keep `mockups/syncone-ui.html` as the visual source of truth. If the real app has to differ, say

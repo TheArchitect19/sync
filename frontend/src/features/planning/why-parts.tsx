@@ -35,7 +35,7 @@ export function HowBought({ order, material }: { order: PlannedOrder; material?:
         {order.patterns.map((p, i) => (
           <div key={i} className={row}>
             <span>
-              <b>{fmtNum(p.count)} × {p.cut ? `${fmtNum(p.length)} mm cut` : `${fmtNum(p.length)} mm`}</b>
+              <b>{fmtNum(p.count)} × {fmtNum(p.length)} mm</b>
               <br />
               <small className="text-faint">{p.cuts.map((c) => `${c.count} × ${fmtNum(c.length)}`).join(' + ')}</small>
             </span>
@@ -43,7 +43,7 @@ export function HowBought({ order, material }: { order: PlannedOrder; material?:
           </div>
         ))}
         <div className={row}>
-          <span>Offcut in the full bars</span>
+          <span>Offcut, goes to stock</span>
           <b>{fmtNum(order.offcut)} mm ({fmtNum(Math.round(((order.offcut ?? 0) / bought) * 1000) / 10)}%)</b>
         </div>
       </div>
@@ -56,17 +56,17 @@ export function HowBought({ order, material }: { order: PlannedOrder; material?:
         <b>{fmtNum(material?.std_length)} × {fmtNum(material?.std_width)} = {fmtNum(sheet)} mm²</b>
       </div>
       <div className={row}>
-        <span>Net ÷ sheet</span>
+        <span>Net ÷ sheet (rounded up)</span>
         <b>{fmtNum(Math.round((order.qty / sheet) * 10000) / 10000)} sheets</b>
       </div>
       {(order.buy ?? []).map((p, i) => (
         <div key={i} className={row}>
-          <span>{p.cut ? 'Cut sheet (width rounded up)' : 'Full sheets'}</span>
+          <span>Full sheets</span>
           <b>{fmtNum(p.count)} × {fmtNum(p.length)} × {fmtNum(p.width)}</b>
         </div>
       ))}
       <div className={row}>
-        <span>Bought vs net</span>
+        <span>Leftover, goes to stock</span>
         <b>+{fmtNum(Math.round(bought - order.qty))} mm²</b>
       </div>
     </div>

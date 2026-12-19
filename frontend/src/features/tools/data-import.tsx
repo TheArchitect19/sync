@@ -37,7 +37,7 @@ function templateRows(kind: ImportKind, s: Inputs): (string | number)[][] {
         const own = itemOf.get(l.component_code)
         return [
           ...head, l.level, l.component_code, blank(l.description ?? own?.description), blank(l.material), blank(l.thickness), blank(l.width),
-          blank(l.length), l.qty_per, blank(l.wastage), blank(m?.std_length), blank(m?.std_width), blank(m?.std_thickness),
+          blank(l.length), l.qty_per, '', blank(m?.std_length), blank(m?.std_width), blank(m?.std_thickness),
           blank(l.cut_allowance), l.material ? '' : blank(own?.lead_time_days),
         ]
       }),

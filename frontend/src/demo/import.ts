@@ -11,7 +11,8 @@ export const FORMATS: Record<ImportKind, { label: string; columns: string[]; eff
     effect:
       'One row per finished good (Level 0), then its parts (Level 1, 2, …); a row belongs to the nearest row above it with one level less. ' +
       'Parts = the raw material a part is cut from; leave it empty for a sub-assembly. Width empty or 1 = tube / section, bought by length; ' +
-      'otherwise a plate, bought by area. Std length / width / thickness = the size the supplier sells. Wastage as 10% or 0.1. ' +
+      'otherwise a plate, bought by area. Std length / width / thickness = the size the supplier sells (only whole pieces are bought). ' +
+      'Wastage is not used: leftover material goes to stock. ' +
       'Cut allowance (mm per cut) and Lead time are optional. Replaces the structure of every finished good in the file.',
   },
   demand: {
@@ -66,12 +67,6 @@ export function toIsoDate(s: string): string | null {
   return month >= 1 && month <= 12 && +m[1] >= 1 && +m[1] <= 31 ? `${m[3]}-${two(month)}-${two(+m[1])}` : null
 }
 
-/** '10%' -> 0.1, '0.1' -> 0.1, '' -> 0; NaN when it is not a fraction of 0..1. */
-export function toFraction(s: string) {
-  const n = s.endsWith('%') ? num(s.slice(0, -1)) / 100 : s === '' ? 0 : num(s)
-  return n >= 0 && n <= 1 ? n : NaN
-}
-
 const lineOf = (r: Raw, i: number) => (typeof r.__line === 'number' ? r.__line : i + 2)
 
 export function checkBom(rows: Raw[], current: { items: Item[]; bom: BomLine[] }): Checked<BomRecord>[] {
@@ -83,7 +78,7 @@ export function checkBom(rows: Raw[], current: { items: Item[]; bom: BomLine[] }
 
   const checked = rows.map((r, i): Checked<BomRecord> => {
     const c = FORMATS.bom.columns.map((col) => cell(r, col))
-    const [fg, fgDesc, levelText, itemNo, desc, material, thick, width, length, qty, wastageText, stdL, stdW, stdT, cutText, leadText] = c
+    const [fg, fgDesc, levelText, itemNo, desc, material, thick, width, length, qty, , stdL, stdW, stdT, cutText, leadText] = c
     const level = num(levelText)
     const lead = opt(leadText)
     const make = (code: string, description: string, uom = 'EA'): Item => {
@@ -123,17 +118,15 @@ export function checkBom(rows: Raw[], current: { items: Item[]; bom: BomLine[] }
     const sW = opt(stdW) ?? known.get(material)?.std_width ?? null
     const sT = opt(stdT) ?? known.get(material)?.std_thickness ?? opt(thick) ?? null
     const ca = opt(cutText) ?? 0
-    const wastage = toFraction(wastageText)
     const line: BomLine = {
       parent_code: parent, component_code: itemNo, qty_per: q, description: desc || null, material,
-      thickness: opt(thick) ?? null, width: w ?? null, length: l, wastage, cut_allowance: ca,
+      thickness: opt(thick) ?? null, width: w ?? null, length: l, cut_allowance: ca,
     }
     const plate = !byLength(line)
     const size = `${sL}×${plate ? sW : '-'}×${sT}`
     const error =
       !(l > 0) ? 'Length in mm must be more than 0'
       : w !== undefined && !(w > 0) ? 'Width must be more than 0 (or empty for a tube)'
-      : Number.isNaN(wastage) ? 'Wastage must be a percentage (10%) or a fraction (0.1)'
       : !(ca >= 0) ? 'Cut allowance must be 0 or more'
       : !(sL > 0) ? `Std length is missing for ${material}`
       : plate && !(Number(sW) > 0) ? `Std width is missing for plate ${material}`

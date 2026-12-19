@@ -16,8 +16,8 @@ describe('sample data', () => {
     const run = planning.runMrp()
     expect(run).toMatchObject({ production: 1, purchase: 4, exceptions: 0 })
     const pl12 = planningState().orders.find((o) => o.item_code === 'pl12')!
-    expect(pl12).toMatchObject({ qty: 57494250, supplier_code: 'S-2001' })
-    expect(pl12.buy!.map((b) => [b.count, b.width])).toEqual([[9, 1500], [1, 874]])
+    expect(pl12).toMatchObject({ qty: 52267500, supplier_code: 'S-2001' })
+    expect(pl12.buy!.map((b) => [b.count, b.length, b.width])).toEqual([[14, 3000, 1250]])
   })
 
   it('adds a demand line for a finished good, with the same checks as the upload', async () => {

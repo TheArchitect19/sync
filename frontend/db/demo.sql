@@ -183,9 +183,9 @@ insert into items (code, description, item_type, item_group, uom, lead_time_days
   ('pl2941',         'pl12*120',           'Make', 'Parts',          'EA',  0, null,  null, null),
   ('pl2943',         'pl8*207',            'Make', 'Parts',          'EA',  0, null,  null, null),
   ('TSR200x100x4.0', 'Tube 200x100x4.0',   'Buy',  'Tubes',          'mm',  0, 12000, null, 4),
-  ('pl12',           'Plate 12 mm',        'Buy',  'Plates',         'mm²', 0, 4000,  1500, 12),
-  ('pl10',           'Plate 10 mm',        'Buy',  'Plates',         'mm²', 0, 4000,  1500, 10),
-  ('pl8',            'Plate 8 mm',         'Buy',  'Plates',         'mm²', 0, 4000,  1500, 8);
+  ('pl12',           'Plate 12 mm',        'Buy',  'Plates',         'mm²', 0, 3000,  1250, 12),
+  ('pl10',           'Plate 10 mm',        'Buy',  'Plates',         'mm²', 0, 3000,  1250, 10),
+  ('pl8',            'Plate 8 mm',         'Buy',  'Plates',         'mm²', 0, 3000,  1250, 8);
 
 insert into stock (item_code, warehouse, on_hand) values
   ('SR130', 'WH-MAIN', 0), ('TSR200x100x4.0', 'WH-MAIN', 0), ('pl12', 'WH-MAIN', 0), ('pl10', 'WH-MAIN', 0), ('pl8', 'WH-MAIN', 0);
