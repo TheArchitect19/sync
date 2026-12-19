@@ -55,7 +55,7 @@ export const ALL_MODULES: ModuleDef[] = [
   }),
   defineModule('proc', 'Procurement', PackagePlus, 4, {
     Overview: [['Procurement Dashboard', dashboard()]],
-    Buying: [['Purchase Requisitions', list('requisition', 4)], 'RFQs', ['Purchase Orders', list('purchase_order')], 'Purchase Contracts'],
+    Buying: [['Purchase Requisitions', list('requisition', 4)], 'RFQs', ['Purchase Orders', list('purchase_order')], ['Purchase Returns', list('purchase_return')], 'Purchase Contracts'],
     Suppliers: [['Supplier Price Lists', list('supplier_price', 4)], 'Supplier Performance'],
     Settings: ['Procurement Parameters'],
   }),

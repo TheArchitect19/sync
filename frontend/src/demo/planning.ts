@@ -12,6 +12,16 @@ import { SAMPLE_BOM, SAMPLE_DEMAND, SAMPLE_PRICES, SAMPLE_SUPPLIERS } from './sa
 type Row = Record<string, unknown>
 export interface Supplier { code: string; name: string; city?: string; state?: string; payment_terms?: string }
 export interface Run { id: string; at: string; production: number; purchase: number; exceptions: number; demandIds: string[] }
+/** Leftover material sent back to the supplier it was bought from (only whole pieces are bought, see mrp.ts). */
+export interface PurchaseReturn {
+  order_no: string // RT-26-00001
+  po_no: string
+  supplier_code?: string
+  supplier_name?: string
+  return_date: string
+  status: 'Open' | 'Shipped' // Shipped: taken out of stock
+  lines: { item_code: string; qty: number; uom: string; price?: number }[] // qty in mm² (plate) / mm (tube)
+}
 
 interface State {
   status: 'idle' | 'loading' | 'ready' | 'error'
@@ -22,6 +32,7 @@ interface State {
   demand: Demand[]
   orders: PlannedOrder[]
   receipts: Row[] // goods receipts (GRN) posted here
+  returns: PurchaseReturn[]
   prices: SupplierPrice[] // cheapest first: a material is bought from the first supplier of its item
   suppliers: Supplier[]
   runs: Run[]
@@ -29,9 +40,9 @@ interface State {
   log: { at: string; text: string }[]
 }
 
-const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], orders: [], receipts: [], prices: [], suppliers: [], runs: [], stale: null, log: [] }
+const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], orders: [], receipts: [], returns: [], prices: [], suppliers: [], runs: [], stale: null, log: [] }
 let state: State = EMPTY
-const seq = { planned: 0, MO: 0, PO: 0, GR: 0, run: 0 }
+const seq = { planned: 0, MO: 0, PO: 0, GR: 0, RT: 0, run: 0 }
 const listeners = new Set<() => void>()
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0')
@@ -112,6 +123,16 @@ function takeStock(stock: StockLine[], code: string, qty: number): StockLine[] {
 }
 
 const purchasesOf = (poNo: string) => state.orders.filter((o) => o.kind === 'Purchase' && o.order_no === poNo)
+
+/** Raw material still needed by released production orders that are not completed yet. */
+const reserved = (code: string) =>
+  clean(state.orders.filter((o) => o.kind === 'Production' && o.status === 'Released')
+    .flatMap((o) => o.lines ?? []).filter((l) => l.material === code).reduce((n, l) => n + l.actual, 0))
+
+/** Already returned (or on an open return) for a material: in total, or against one purchase order. */
+const returned = (code: string, poNo?: string) =>
+  clean(state.returns.filter((r) => !poNo || r.po_no === poNo).flatMap((r) => (r.status === 'Open' || poNo ? r.lines : []))
+    .filter((l) => l.item_code === code).reduce((n, l) => n + l.qty, 0))
 
 export const planning = {
   runMrp(): Run {
@@ -195,6 +216,36 @@ export const planning = {
       throw new Error(`Not enough stock to complete ${moNo}: ${short.map(([code, qty]) => `${code} needs ${qty}, has ${onHand(code)}`).join('; ')}. Receive or make these first.`)
     const stock = addStock([...need].reduce((st, [code, qty]) => takeStock(st, code, qty), state.stock), mo.item_code, mo.qty)
     set({ stock, orders: state.orders.map((o) => (o === mo ? { ...o, status: 'Completed' as const } : o)) }, `${moNo}: ${mo.qty} ${mo.item_code} made, material issued`)
+  },
+
+  /**
+   * Return order for what is left over from a received purchase order: per material, the stock that no open
+   * production order needs, at most what this order delivered. Returns the return number.
+   */
+  returnLeftover(poNo: string) {
+    const lines = purchasesOf(poNo)
+    if (!lines.length || lines.some((o) => o.status !== 'Received')) throw new Error(`Purchase order ${poNo} must be received before anything is returned`)
+    const back = lines.flatMap((o) => {
+      const delivered = clean((o.buy ?? []).reduce((n, p) => n + pieceMeasure(p), 0))
+      const free = clean(onHand(o.item_code) - reserved(o.item_code) - returned(o.item_code))
+      const qty = clean(Math.min(free, delivered - returned(o.item_code, poNo)))
+      return qty > 0 ? [{ item_code: o.item_code, qty, uom: o.uom, price: o.price }] : []
+    })
+    if (!back.length) throw new Error(`Nothing left over from ${poNo}: its material is used, already returned, or still needed by open production orders`)
+    const no = `RT-${today().slice(2, 4)}-${pad(++seq.RT, 5)}`
+    const rt: PurchaseReturn = { order_no: no, po_no: poNo, supplier_code: lines[0].supplier_code, supplier_name: lines[0].supplier_name, return_date: today(), status: 'Open', lines: back }
+    set({ returns: [...state.returns, rt] }, `${no}: return of ${back.map((l) => `${l.qty} ${l.uom} ${l.item_code}`).join(', ')} to ${rt.supplier_name ?? 'supplier'}`)
+    return no
+  },
+
+  /** Open return -> Shipped: the material leaves stock. */
+  shipReturn(rtNo: string) {
+    const rt = state.returns.find((r) => r.order_no === rtNo)
+    if (!rt || rt.status !== 'Open') throw new Error(`Return ${rtNo} cannot be sent while it is ${rt?.status ?? 'unknown'}`)
+    const short = rt.lines.filter((l) => onHand(l.item_code) < l.qty)
+    if (short.length) throw new Error(`Not enough stock to send ${rtNo}: ${short.map((l) => `${l.item_code} needs ${l.qty}, has ${onHand(l.item_code)}`).join('; ')}`)
+    const stock = rt.lines.reduce((st, l) => takeStock(st, l.item_code, l.qty), state.stock)
+    set({ stock, returns: state.returns.map((r) => (r === rt ? { ...r, status: 'Shipped' as const } : r)) }, `${rtNo} sent back to ${rt.supplier_name ?? 'supplier'}`)
   },
 
   /** Completed production order -> Closed. */
@@ -331,7 +382,7 @@ export function planningRows(s: State, source: string): Row[] | undefined {
       return released('Production').map((o) => ({ ...o, planned_order: o.id, lines_count: o.lines?.length ?? 0 }))
     case 'production_order_lines':
       return released('Production').flatMap((o) =>
-        (o.lines ?? []).map((l, i) => ({ ...l, id: `${o.order_no}-${i + 1}`, order_no: o.order_no, line: i + 1, wastage_pct: l.wastage * 100, estimate: null, scrap: null })),
+        (o.lines ?? []).map((l, i) => ({ ...l, id: `${o.order_no}-${i + 1}`, order_no: o.order_no, line: i + 1, estimate: null, scrap: null })),
       )
     case 'purchase_orders': {
       const byNo = new Map<string, PlannedOrder[]>()
@@ -360,7 +411,7 @@ export function planningRows(s: State, source: string): Row[] | undefined {
           const share = std ? measure / std : undefined // how many standard pieces this line is worth
           return {
             id: `${o.order_no}-${line}`, order_no: o.order_no, line, item_code: o.item_code, description: m?.description ?? o.item_code,
-            size: p.cut ? 'Cut to size' : 'Standard', thickness: p.thickness, width: p.width, length: p.length, count: p.count, measure, uom: o.uom,
+            size: 'Standard', thickness: p.thickness, width: p.width, length: p.length, count: p.count, measure, uom: o.uom,
             price: o.price, amount: o.price != null && share !== undefined ? clean(o.price * share) : undefined,
             weight_kg: m?.std_weight_kg && share !== undefined ? clean(m.std_weight_kg * share) : undefined,
             due_date: o.due_date, planned_order: o.id,
@@ -370,13 +421,38 @@ export function planningRows(s: State, source: string): Row[] | undefined {
     }
     case 'v_goods_receipts':
       return s.receipts
+    case 'purchase_returns':
+      return s.returns.map(({ lines, ...r }) => {
+        const amounts = lines.map((l) => lineAmount(itemOf.get(l.item_code), l))
+        return {
+          ...r, materials: lines.map((l) => l.item_code).join(', '), lines_count: lines.length,
+          amount: amounts.every((a) => a !== undefined) ? clean(amounts.reduce((n, a) => n + a!, 0)) : undefined,
+        }
+      })
+    case 'purchase_return_lines':
+      return s.returns.flatMap((r) =>
+        r.lines.map((l, i) => {
+          const m = itemOf.get(l.item_code)
+          const std = stdOf(m)
+          return {
+            ...l, id: `${r.order_no}-${i + 1}`, order_no: r.order_no, line: i + 1, description: m?.description ?? l.item_code,
+            std_pieces: std ? Math.round((l.qty / std) * 100) / 100 : undefined, amount: lineAmount(m, l),
+          }
+        }),
+      )
   }
   return undefined
 }
 
+/** Value of returned material: the standard-piece price, pro rata. */
+function lineAmount(item: Item | undefined, l: PurchaseReturn['lines'][number]) {
+  const std = stdOf(item)
+  return l.price != null && std ? clean((l.price * l.qty) / std) : undefined
+}
+
 export const PLANNING_SOURCES = new Set([
   'items', 'v_stock', 'v_bom_lines', 'v_demand', 'planned_orders', 'production_orders', 'production_order_lines',
-  'purchase_orders', 'purchase_order_lines', 'v_goods_receipts',
+  'purchase_orders', 'purchase_order_lines', 'v_goods_receipts', 'purchase_returns', 'purchase_return_lines',
 ])
 
 // Status actions on the planning documents (entity `actions`, called through lib/api send)
@@ -384,7 +460,11 @@ type Action = { from: string[]; run: (row: Row) => void; note: string }
 const ACTIONS: Record<string, Record<string, Action>> = {
   purchase_orders: {
     receive: { from: ['Released'], run: (r) => planning.receive(String(r.order_no)), note: 'See Goods Receipts and Stock On Hand.' },
+    return: { from: ['Received'], run: (r) => planning.returnLeftover(String(r.order_no)), note: 'See Purchase Returns.' },
     pdf: { from: ['Released', 'Received'], run: (r) => planning.print(String(r.order_no)), note: 'Choose "Save as PDF" in the print dialog.' },
+  },
+  purchase_returns: {
+    ship: { from: ['Open'], run: (r) => planning.shipReturn(String(r.order_no)), note: 'The material was taken out of Stock On Hand.' },
   },
   production_orders: {
     complete: { from: ['Released'], run: (r) => planning.complete(String(r.order_no)), note: 'Material was issued and the made quantity added to Stock On Hand.' },

@@ -39,7 +39,6 @@ export function BillsOfMaterial() {
     { key: 'qty_per', label: 'Qty', type: 'number' },
     { key: 'total', label: `Pieces per ${fg ?? 'FG'}`, type: 'number' },
     { key: 'landed_per_fg', label: 'Landed per FG', type: 'number' },
-    { key: 'wastage', label: 'Wastage', type: 'number' },
     { key: 'net_per_fg', label: 'Net per FG', type: 'number' },
     { key: 'uom', label: 'UoM' },
     { key: 'std_size', label: 'Std size (L × W × T)', render: (r) => r.std_length && [r.std_length, r.std_width ?? '–', r.std_thickness ?? '–'].join(' × ') },

@@ -1,22 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import { runMrp, type BomLine, type Item, type MrpInput, type StockLine } from './mrp'
-import { nestLengths, splitArea } from './nesting'
+import { nestLengths, sheetsFor } from './nesting'
 
-// The client's BOM template (SR130 beam, demand 500). Standard sizes are demo values: 4000 × 1500 plates, 12000 mm tube.
+// The client's BOM template (SR130 beam, demand 500). Standard sizes: 3000 × 1250 plates, 12000 mm tube.
 const item = (code: string, item_type: 'Make' | 'Buy', uom = 'EA', std?: [number, number | null, number]): Item =>
   ({ code, description: code, item_type, uom, lead_time_days: 5, std_length: std?.[0], std_width: std?.[1], std_thickness: std?.[2] })
 const items = [
   item('SR130', 'Make'),
   ...['a2295', 'a2450', 'pl2938', 'pl2939', 'pl2940', 'pl2941', 'pl2943'].map((c) => item(c, 'Make')),
   item('TSR200x100x4.0', 'Buy', 'mm', [12000, null, 4]),
-  item('pl12', 'Buy', 'mm²', [4000, 1500, 12]), item('pl10', 'Buy', 'mm²', [4000, 1500, 10]), item('pl8', 'Buy', 'mm²', [4000, 1500, 8]),
+  item('pl12', 'Buy', 'mm²', [3000, 1250, 12]), item('pl10', 'Buy', 'mm²', [3000, 1250, 10]), item('pl8', 'Buy', 'mm²', [3000, 1250, 8]),
 ]
-const part = (component_code: string, material: string, thickness: number, width: number, length: number, qty_per: number, wastage: number): BomLine =>
-  ({ parent_code: 'SR130', component_code, material, thickness, width, length, qty_per, wastage, cut_allowance: 0 })
+const part = (component_code: string, material: string, thickness: number, width: number, length: number, qty_per: number): BomLine =>
+  ({ parent_code: 'SR130', component_code, material, thickness, width, length, qty_per, cut_allowance: 0 })
 const bom = [
-  part('a2295', 'TSR200x100x4.0', 4, 1, 3825, 1, 0), part('a2450', 'TSR200x100x4.0', 4, 1, 242, 2, 0),
-  part('pl2938', 'pl12', 12, 207, 250, 1, 0.1), part('pl2939', 'pl12', 12, 135, 207, 1, 0.1), part('pl2940', 'pl10', 10, 54, 135, 1, 0.1),
-  part('pl2941', 'pl12', 12, 120, 207, 1, 0.1), part('pl2943', 'pl8', 8, 207, 250, 2, 0.1),
+  part('a2295', 'TSR200x100x4.0', 4, 1, 3825, 1), part('a2450', 'TSR200x100x4.0', 4, 1, 242, 2),
+  part('pl2938', 'pl12', 12, 207, 250, 1), part('pl2939', 'pl12', 12, 135, 207, 1), part('pl2940', 'pl10', 10, 54, 135, 1),
+  part('pl2941', 'pl12', 12, 120, 207, 1), part('pl2943', 'pl8', 8, 207, 250, 2),
 ]
 const prices = ['TSR200x100x4.0', 'pl12', 'pl10', 'pl8'].map((c) => ({ supplier_code: 'S-1', supplier_name: 'Test', item_code: c, price: 1, lead_time_days: 10 }))
 const base: MrpInput = {
@@ -27,12 +27,12 @@ const stock = (item_code: string, on_hand: number): StockLine => ({ item_code, w
 const buyOf = (input: MrpInput, code: string) => runMrp(input).find((o) => o.kind === 'Purchase' && o.item_code === code)!
 
 describe('production order (client sheet: Planned Production Order)', () => {
-  it('one order for 500 with Actual = net qty per FG × 500 per part', () => {
+  it('one order for 500 with Actual = net qty per FG × 500 per part, no wastage added', () => {
     const [mo, ...rest] = runMrp(base)
     expect(mo).toMatchObject({ kind: 'Production', item_code: 'SR130', qty: 500, level: 0, peg: 'DEM-001' })
     expect(mo.lines!.map((l) => [l.part, l.net_per_fg, l.actual])).toEqual([
-      ['a2295', 3825, 1912500], ['a2450', 484, 242000], ['pl2938', 56925, 28462500], ['pl2939', 30739.5, 15369750],
-      ['pl2940', 8019, 4009500], ['pl2941', 27324, 13662000], ['pl2943', 113850, 56925000],
+      ['a2295', 3825, 1912500], ['a2450', 484, 242000], ['pl2938', 51750, 25875000], ['pl2939', 27945, 13972500],
+      ['pl2940', 7290, 3645000], ['pl2941', 24840, 12420000], ['pl2943', 103500, 51750000],
     ])
     expect(rest.every((o) => o.kind === 'Purchase')).toBe(true)
   })
@@ -45,25 +45,25 @@ describe('production order (client sheet: Planned Production Order)', () => {
 })
 
 describe('purchase (client sheet: Planned purchase order)', () => {
-  it('plates: totals per material, whole standard sheets plus one sheet cut to the width still needed (rounded up)', () => {
-    const sheets = (code: string) => buyOf(base, code).buy!.map((b) => `${b.count} × ${b.width}×${b.length}${b.cut ? ' cut' : ''}`)
-    expect(buyOf(base, 'pl12').qty).toBe(57494250)
-    expect(sheets('pl12')).toEqual(['9 × 1500×4000', '1 × 874×4000 cut'])
-    expect(sheets('pl8')).toEqual(['9 × 1500×4000', '1 × 732×4000 cut'])
-    expect(sheets('pl10')).toEqual(['1 × 1003×4000 cut'])
+  it('plates: all parts of one material together, net area ÷ sheet area rounded up to whole sheets', () => {
+    const sheets = (code: string) => buyOf(base, code).buy!.map((b) => `${b.count} × ${b.width}×${b.length}`)
+    expect(buyOf(base, 'pl12').qty).toBe(52267500) // 13.94 sheets
+    expect(sheets('pl12')).toEqual(['14 × 1250×3000'])
+    expect(sheets('pl8')).toEqual(['14 × 1250×3000']) // 13.8 sheets
+    expect(sheets('pl10')).toEqual(['1 × 1250×3000']) // 0.97 sheet
   })
 
   it('plates: stock (total area) is used first', () => {
-    const pl12 = buyOf({ ...base, stock: [stock('pl12', 2 * 6000000)] }, 'pl12')
-    expect(pl12).toMatchObject({ from_stock: 12000000, qty: 45494250 })
-    expect(pl12.buy!.map((b) => [b.count, b.width])).toEqual([[7, 1500], [1, 874]])
+    const pl12 = buyOf({ ...base, stock: [stock('pl12', 2 * 3750000)] }, 'pl12')
+    expect(pl12).toMatchObject({ from_stock: 7500000, qty: 44767500 })
+    expect(pl12.buy!.map((b) => [b.count, b.width])).toEqual([[12, 1250]])
   })
 
-  it('tubes: real pieces nested into standard bars, the last bar cut to what it uses', () => {
+  it('tubes: real pieces nested into whole standard bars, offcut shown', () => {
     const tsr = buyOf(base, 'TSR200x100x4.0')
     expect(tsr.qty).toBe(2154500)
-    expect(tsr.buy!.map((b) => [b.count, b.length, b.cut])).toEqual([[180, 12000, false], [1, 3388, true]])
-    expect(tsr.offcut).toBe(8888)
+    expect(tsr.buy!.map((b) => [b.count, b.length])).toEqual([[181, 12000]])
+    expect(tsr.offcut).toBe(181 * 12000 - 2154500)
     expect(tsr.patterns![0]).toMatchObject({ count: 166, cuts: [{ length: 3825, count: 3 }, { length: 242, count: 2 }], offcut: 41 })
   })
 
@@ -92,18 +92,19 @@ describe('multi-level BOM', () => {
     expect([sa.item_code, sa.level, sa.qty, sa.peg]).toEqual(['SA-1', 1, 20, fg.id])
     expect([fg.item_code, fg.level]).toEqual(['FG-2', 0])
     expect(sa.due_date).toBe(fg.start_date)
-    expect(buy).toMatchObject({ item_code: 'pl12', qty: 20 * 56925, peg: sa.id })
+    expect(buy).toMatchObject({ item_code: 'pl12', qty: 20 * 51750, peg: sa.id })
   })
 })
 
 describe('nesting helpers', () => {
-  it('splitArea: exact multiples have no cut sheet', () => {
-    expect(splitArea(12000000, 4000, 1500)).toEqual({ full: 2, cutWidth: 0 })
-    expect(splitArea(5999999, 4000, 1500)).toEqual({ full: 1, cutWidth: 0 }) // remainder rounds up to a whole sheet
+  it('sheetsFor: whole sheets, any remainder rounds up', () => {
+    expect(sheetsFor(7500000, 3000, 1250)).toBe(2)
+    expect(sheetsFor(7500001, 3000, 1250)).toBe(3)
+    expect(sheetsFor(1, 3000, 1250)).toBe(1)
   })
 
   it('nestLengths: uses stock bars first and keeps every piece whole', () => {
     const n = nestLengths([5000, 5000, 3000], 6000, [5000])
-    expect(n).toMatchObject({ fromStock: 5000, full: 1, cutLength: 3000, offcut: 1000 })
+    expect(n).toMatchObject({ fromStock: 5000, full: 2, offcut: 1000 + 3000 })
   })
 })

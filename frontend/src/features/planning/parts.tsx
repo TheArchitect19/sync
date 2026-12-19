@@ -35,9 +35,9 @@ export function OrderStatus({ order }: { order: PlannedOrder }) {
   return <Tag tone="info">Planned</Tag>
 }
 
-/** What a planned purchase buys: "9 × 4000×1500 + 1 × 4000×874 cut". */
+/** What a planned purchase buys: "14 × 3000×1250". */
 export function buyText(o: PlannedOrder) {
-  return (o.buy ?? []).map((p) => `${fmtNum(p.count)} × ${[p.length, p.width].filter(Boolean).map(fmtNum).join('×')}${p.cut ? ' cut' : ''}`).join(' + ')
+  return (o.buy ?? []).map((p) => `${fmtNum(p.count)} × ${[p.length, p.width].filter(Boolean).map(fmtNum).join('×')}`).join(' + ')
 }
 
 export function ItemCell({ code, description }: { code: string; description: string }) {

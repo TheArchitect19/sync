@@ -1,6 +1,6 @@
 // MRP engine for the demo (root CLAUDE.md §6.4). Pure: no state, no UI. Sizes in mm.
 // Demand -> production orders level by level (sub-assemblies first) -> raw material totals -> purchases.
-import { clean, nestLengths, splitArea, type Pattern } from './nesting'
+import { clean, nestLengths, sheetsFor, type Pattern } from './nesting'
 
 export interface Item {
   code: string
@@ -24,7 +24,6 @@ export interface BomLine {
   thickness?: number | null
   width?: number | null // empty or 1 = cut by length (tube, section); otherwise cut by area (plate)
   length?: number | null
-  wastage?: number | null // 0.1 = 10%
   cut_allowance?: number | null // mm lost per cut (saw blade)
 }
 export interface StockLine { item_code: string; warehouse: string; on_hand: number } // raw material: mm² or mm
@@ -40,16 +39,15 @@ export interface OrderLine {
   width: number | null
   length: number | null
   qty_per: number
-  wastage: number
   cut_allowance: number
   pieces: number // needed for the order
   from_stock: number // pieces already cut, taken from stock
-  net_per_fg: number // landed per FG × (1 + wastage)
+  net_per_fg: number // length × qty × width (+ cut allowance); no wastage is added
   actual: number // raw material for the pieces still to cut (mm² / mm), or sub-assemblies (EA)
   uom: string
 }
-/** A purchase line: standard pieces, or one piece cut to size. */
-export interface BuyPiece { thickness: number | null; width: number | null; length: number; count: number; cut: boolean }
+/** A purchase line: whole standard pieces. */
+export interface BuyPiece { thickness: number | null; width: number | null; length: number; count: number }
 
 export interface PlannedOrder {
   id: string
@@ -71,7 +69,7 @@ export interface PlannedOrder {
   lines?: OrderLine[] // production
   buy?: BuyPiece[] // purchase: what goes to the supplier
   patterns?: Pattern[] // purchase by length: how the new bars are cut
-  offcut?: number // purchase by length: mm left in the full bars
+  offcut?: number // purchase by length: mm left in the new bars (goes to stock)
   supplier_code?: string
   supplier_name?: string
   price?: number // per standard piece
@@ -104,8 +102,8 @@ export function footprint(l: BomLine) {
   return byLength(l) ? length : length * (Number(l.width) + ca)
 }
 
-/** Client formula: length × qty × width (+ cut allowance), plus wastage. */
-export const netPerFg = (l: BomLine) => clean(footprint(l) * Number(l.qty_per) * (1 + Number(l.wastage ?? 0)))
+/** Client formula: length × qty × width (+ cut allowance). No wastage on top: leftover material goes to stock. */
+export const netPerFg = (l: BomLine) => clean(footprint(l) * Number(l.qty_per))
 
 /** Size of one standard piece: mm² for a plate, mm for a bar. */
 export const stdMeasure = (m: Pick<Item, 'std_length' | 'std_width'>, length: boolean) =>
@@ -151,7 +149,7 @@ export function runMrp({ items, bom, stock, demand, prices, released, today, fir
       const base = {
         part: l.component_code, description: l.description || part?.description || l.component_code,
         material: l.material ?? '', thickness: l.thickness ?? null, width: l.width ?? null, length: l.length ?? null,
-        qty_per: Number(l.qty_per), wastage: Number(l.wastage ?? 0), cut_allowance: Number(l.cut_allowance ?? 0), pieces,
+        qty_per: Number(l.qty_per), cut_allowance: Number(l.cut_allowance ?? 0), pieces,
       }
       if (!l.material) {
         // sub-assembly: its own production order, one level down, finished before this one starts
@@ -161,8 +159,7 @@ export function runMrp({ items, bom, stock, demand, prices, released, today, fir
       }
       const fromParts = take(l.component_code, pieces) // parts already cut
       const toCut = clean(pieces - fromParts)
-      const perPiece = clean(footprint(l) * (1 + base.wastage))
-      const actual = clean(toCut * perPiece)
+      const actual = clean(toCut * footprint(l))
       order.lines!.push({ ...base, from_stock: fromParts, net_per_fg: netPerFg(l), actual, uom: byLength(l) ? 'mm' : 'mm²' })
       if (toCut <= 0) continue
       const need = needs.get(l.material) ?? { gross: 0, pieces: [], due: start, pegs: [], length: byLength(l), thickness: l.thickness ?? null }
@@ -196,19 +193,13 @@ export function runMrp({ items, bom, stock, demand, prices, released, today, fir
       const n = nestLengths(need.pieces, std, stockBars)
       take(code, n.fromStock)
       const gross = clean(need.pieces.reduce((s, p) => s + p, 0))
-      const buy: BuyPiece[] = [
-        ...(n.full ? [{ thickness, width: null, length: std, count: n.full, cut: false }] : []),
-        ...(n.cutLength ? [{ thickness, width: null, length: n.cutLength, count: 1, cut: true }] : []),
-      ]
+      const buy: BuyPiece[] = n.full ? [{ thickness, width: null, length: std, count: n.full }] : []
       order = { gross, from_stock: n.fromStock, qty: clean(gross - n.fromStock), buy, patterns: n.patterns, offcut: n.offcut }
     } else {
       const fromStock = take(code, need.gross)
       const net = clean(need.gross - fromStock)
-      const s = splitArea(net, Number(m.std_length), Number(m.std_width))
-      const buy: BuyPiece[] = [
-        ...(s.full ? [{ thickness, width: Number(m.std_width), length: Number(m.std_length), count: s.full, cut: false }] : []),
-        ...(s.cutWidth ? [{ thickness, width: s.cutWidth, length: Number(m.std_length), count: 1, cut: true }] : []),
-      ]
+      const sheets = sheetsFor(net, Number(m.std_length), Number(m.std_width))
+      const buy: BuyPiece[] = sheets ? [{ thickness, width: Number(m.std_width), length: Number(m.std_length), count: sheets }] : []
       order = { gross: need.gross, from_stock: fromStock, qty: net, buy }
     }
     if (order.qty <= 0) continue

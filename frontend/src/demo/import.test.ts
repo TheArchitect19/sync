@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FORMATS, checkBom, checkDemand, checkStock, sheetRows, toFraction, toIsoDate } from './import'
+import { FORMATS, checkBom, checkDemand, checkStock, sheetRows, toIsoDate } from './import'
 import type { Item } from './mrp'
 
 const items: Item[] = [
@@ -29,7 +29,7 @@ describe('checkBom (client layout)', () => {
     expect(rows.map((r) => r.error)).toEqual([undefined, undefined, undefined])
     expect(rows[1].record.line).toEqual({
       parent_code: 'SR130', component_code: 'pl2938', qty_per: 1, description: 'pl12*207', material: 'pl12',
-      thickness: 12, width: 207, length: 250, wastage: 0.1, cut_allowance: 0,
+      thickness: 12, width: 207, length: 250, cut_allowance: 0,
     })
     expect(rows[2].record.items[1]).toMatchObject({ code: 'TSR200x100x4.0', item_type: 'Buy', uom: 'mm', std_length: 12000, std_width: null })
   })
@@ -40,7 +40,7 @@ describe('checkBom (client layout)', () => {
     expect(rows.map((r) => r.record.line && `${r.record.line.parent_code}>${r.record.line.component_code}`)).toEqual([undefined, 'FG-9>SA-1', 'SA-1>p1'])
   })
 
-  it('flags missing standard sizes, pieces that do not fit, bad wastage and empty sub-assemblies', () => {
+  it('flags missing standard sizes, pieces that do not fit and empty sub-assemblies (wastage is ignored)', () => {
     const rows = bomRows(
       ['FG-9', 'Frame', 0],
       ['FG-9', 'Frame', 1, 'p1', 'x', 'pl20', 20, 100, 100, 1],
@@ -52,23 +52,19 @@ describe('checkBom (client layout)', () => {
     expect(rows.slice(1).map((r) => r.error)).toEqual([
       'Std length is missing for pl20',
       'A 13000 mm piece does not fit the 12000 mm standard length',
-      'Wastage must be a percentage (10%) or a fraction (0.1)',
+      undefined,
       'Give its raw material (Parts), or add rows one level below it',
       'No level 2 row above this one',
     ])
   })
 })
 
-describe('toIsoDate / toFraction', () => {
+describe('toIsoDate', () => {
   it('reads ISO, day-first and month-name dates', () => {
     expect(toIsoDate('2027-01-15')).toBe('2027-01-15')
     expect(toIsoDate('15/1/2027')).toBe('2027-01-15')
     expect(toIsoDate('15-Jan-2027')).toBe('2027-01-15')
     expect(toIsoDate('15-13-2027')).toBeNull()
-  })
-
-  it('reads wastage as percent or fraction', () => {
-    expect([toFraction('10%'), toFraction('0.1'), toFraction(''), toFraction('10')]).toEqual([0.1, 0.1, 0, NaN])
   })
 })
 
