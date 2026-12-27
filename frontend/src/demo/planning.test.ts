@@ -3,11 +3,11 @@ import { describe, expect, it, vi } from 'vitest'
 // Database replaced by small seed tables (same columns as db/demo.sql): FG-1 = 2 plate parts + 1 tube part
 const TABLES: Record<string, unknown[]> = {
   items: [
-    { code: 'FG-1', description: 'Frame', item_type: 'Make', uom: 'EA', lead_time_days: 5 },
+    { code: 'FG-1', description: 'Frame', item_type: 'Make', uom: 'EA', lead_time_days: 5, hsn: '7308', tax_code: 'GST18' },
     { code: 'p1', description: 'pl*100', item_type: 'Make', uom: 'EA', lead_time_days: 0 },
     { code: 't1', description: 'T 600', item_type: 'Make', uom: 'EA', lead_time_days: 0 },
-    { code: 'PL', description: 'Plate', item_type: 'Buy', uom: 'mm²', lead_time_days: 0, std_length: 1000, std_width: 1000, std_thickness: 10, std_weight_kg: 78.5 },
-    { code: 'T', description: 'Tube', item_type: 'Buy', uom: 'mm', lead_time_days: 0, std_length: 1000, std_thickness: 4, std_weight_kg: 4 },
+    { code: 'PL', description: 'Plate', item_type: 'Buy', uom: 'mm²', lead_time_days: 0, std_length: 1000, std_width: 1000, std_thickness: 10, std_weight_kg: 78.5, hsn: '7208', tax_code: 'GST18' },
+    { code: 'T', description: 'Tube', item_type: 'Buy', uom: 'mm', lead_time_days: 0, std_length: 1000, std_thickness: 4, std_weight_kg: 4, hsn: '7306', tax_code: 'GST18' },
   ],
   bom_lines: [
     { parent_code: 'FG-1', component_code: 'p1', qty_per: 2, material: 'PL', thickness: 10, width: 100, length: 100, cut_allowance: 0 },
@@ -22,8 +22,11 @@ const TABLES: Record<string, unknown[]> = {
     { supplier_code: 'S-1', supplier_name: 'Supplier One', item_code: 'PL', price: 50, lead_time_days: 10 },
     { supplier_code: 'S-1', supplier_name: 'Supplier One', item_code: 'T', price: 20, lead_time_days: 7 },
   ],
-  suppliers: [{ code: 'S-1', name: 'Supplier One' }],
-  customers: [{ code: 'C-1', name: 'Acme' }],
+  suppliers: [{ code: 'S-1', name: 'Supplier One', state: 'Maharashtra', payment_terms: 'Net 45' }],
+  customers: [{ code: 'C-1', name: 'Acme', state: 'Karnataka', payment_terms: 'Net 30' }],
+  company: [{ name: 'Demo Co', state: 'Karnataka' }],
+  tax_codes: [{ code: 'GST18', description: 'GST 18%', rate: 18 }],
+  payment_terms: [{ code: 'Net 30', days: 30 }, { code: 'Net 45', days: 45 }],
   warehouses: [{ code: 'WH', name: 'Old store' }], // the seed adds Main Store (receiving), Shop Floor and FG Store
 }
 vi.mock('@/lib/db', () => ({ fetchRows: async (t: string) => TABLES[t] }))
@@ -182,5 +185,44 @@ describe('planning store', () => {
     expect(planningState().demand.find((d) => d.id === so.no)).toMatchObject({ item_code: 'FG-1', qty: 10, due_date: '2099-06-30' })
     expect([runs > 0, planningState().stale]).toEqual([true, 'Sales order added'])
     expect(() => act('v_quotations', last('v_quotations'), 'accept')).toThrow(/not possible/)
+  })
+
+  it('sales invoice: whole order from the FG store, CGST + SGST within the state, order shipped', async () => {
+    const { act } = await import('./planning')
+    const quoted = last('v_sales_orders') // from the quotation above: 10 FG-1 at 85.4
+    expect(() => planning.invoiceSale('SO-26-00001')).toThrow(/Not enough available stock in FG Store to invoice SO-26-00001/) // 20 ordered, 10 made
+    const fgBefore = onHandOf(planningState().stock, 'FG-1', 'Available', 'WH-FG')
+
+    expect(act('v_sales_orders', quoted, 'invoice', { date: '2027-01-15' }).status).toBe('Shipped')
+    const inv = last('sales_invoices')
+    expect(inv).toMatchObject({
+      no: expect.stringMatching(/^SI-\d\d-00001$/), order_no: quoted.no, party_code: 'C-1', supply: 'Intra-state', terms: 'Net 30', due_date: '2027-02-14',
+      taxable: 854, cgst: 76.86, sgst: 76.86, igst: 0, total: 1007.72, status: 'Open',
+    })
+    expect(last('sales_invoice_lines')).toMatchObject({ invoice_no: inv.no, item_code: 'FG-1', hsn: '7308', qty: 10, price: 85.4, rate: 18 })
+    expect(onHandOf(planningState().stock, 'FG-1', 'Available', 'WH-FG')).toBe(fgBefore - 10)
+    expect(last('v_sales_orders')).toMatchObject({ status: 'Shipped', invoice_no: inv.no })
+    expect(planningState().demand.some((d) => d.sales_order_no === quoted.no)).toBe(false) // no longer demand
+  })
+
+  it('purchase invoice: matched against PO price and accepted pieces, IGST from another state; a difference blocks it', () => {
+    const [po1, po2] = rows('purchase_orders').map((o) => String(o.order_no))
+    expect(() => planning.invoicePurchase(po1, {})).toThrow('Give the supplier invoice number')
+
+    // PO 1: 1 sheet PL at 50 + 10 bars T at 20, all accepted
+    const ok = planning.invoicePurchase(po1, { supplier_invoice_no: 'INV-1', date: '2027-01-10' })
+    expect(rows('purchase_invoices').find((x) => x.no === ok)).toMatchObject({
+      supplier_invoice_no: 'INV-1', order_no: po1, supply: 'Inter-state', due_date: '2027-02-24', taxable: 250, igst: 45, cgst: 0, total: 295, status: 'Open',
+    })
+    expect(rows('purchase_invoice_lines').filter((l) => l.invoice_no === ok).map((l) => [l.item_code, l.qty, l.uom, l.received, l.note])).toEqual([
+      ['PL', 1, 'sheets', 1, undefined], ['T', 10, 'bars', 10, undefined],
+    ])
+    expect(() => planning.invoicePurchase(po1, { supplier_invoice_no: 'INV-1b' })).toThrow('already has an invoice')
+
+    // PO 2: 10 bars received, 3 rejected in inspection; the supplier invoices all 10
+    const blocked = planning.invoicePurchase(po2, { supplier_invoice_no: 'INV-2', qty_T: '10' })
+    expect(rows('purchase_invoices').find((x) => x.no === blocked)).toMatchObject({ status: 'Blocked', match: 'invoiced 10, accepted 7', taxable: 200 })
+    planning.releaseInvoice(blocked)
+    expect(rows('purchase_invoices').find((x) => x.no === blocked)).toMatchObject({ status: 'Open' })
   })
 })

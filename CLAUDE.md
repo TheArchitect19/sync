@@ -215,7 +215,7 @@ The menu (`src/modules/index.ts`) has only what the client uses today. Legend: *
 | 5 | **Purchasing** (`proc`) | *Buying:* Purchase Requisitions L (non-MRP buys), Purchase Orders L, Purchase Returns L · *Suppliers:* Suppliers L, Supplier Prices L |
 | 6 | **Warehouse** (`wh`) | *Inbound:* Goods Receipts L, Inspections *(3)* · *Stock:* Stock On Hand L, Transfers L, Stock Movements *(3)* · *Setup:* Warehouses L (Main Store, Shop Floor, FG Store) |
 | 7 | **Production** (`mfg`) | *Production:* Production Orders L (cutting + assembly) |
-| 8 | **Invoicing** (`inv`) | *Sales:* Sales Invoices *(7)* · *Purchase:* Purchase Invoices *(7)* (checked against PO price and GRN qty) · *Setup:* GST Tax Codes *(7)*, Payment Terms *(7)* |
+| 8 | **Invoicing** (`inv`) | *Sales:* Sales Invoices L · *Purchase:* Purchase Invoices L (checked against PO price and GRN qty) · *Setup:* GST Tax Codes L, Payment Terms L |
 | 9 | **Finance** (`fin`) | *General Ledger:* Chart of Accounts, Journal Entries, Trial Balance *(8)* · *Payables:* Supplier Ledger, Payments *(8)* · *Receivables:* Customer Ledger, Receipts *(8)* |
 | 10 | **Administration** (`admin`) | *Approvals:* Approval Rules, Approval Requests *(9)* · *Security:* Users, Roles *(9)* · *Data:* Data Import P · *Personal:* Preferences S |
 
@@ -339,6 +339,15 @@ interface EntityDef {
   price per unit = (cost + margin) ÷ qty. A missing price, size or weight leaves the money absent and says why. A new
   quotation takes the rates of the latest costed one; its costing is saved as quoted. *Accept* (asks due date and
   customer reference) makes a Confirmed sales order.
+  **Invoicing** (`demo/invoices.ts`, pure; actions in `planning.ts`): GST = CGST + SGST (half the rate each) when the
+  party's state is the company's (`company` row, Karnataka), otherwise IGST; the rate comes from the item's GST tax code
+  (items carry `hsn` and `tax_code`); each tax is rounded to paise. Due date = invoice date + the party's payment terms
+  days. *Invoice and ship* on a Confirmed sales order invoices the whole order and takes the goods out of the FG Store
+  (the invoice goes with the delivery; there is no separate shipping step), the order becomes Shipped and stops being
+  demand. *Enter supplier invoice* on a received purchase order (supplier invoice no, pieces and price per material,
+  defaulting to accepted pieces and PO price) is matched three ways: invoiced pieces vs pieces accepted at the GRN
+  (received minus rejected in inspection) and price vs PO price; a difference makes it *Blocked* until *Release for
+  payment*. One invoice per order.
   Tests: `pnpm test` (Vitest) covers engine, checks and store.
 - **Business rules never live in components.** They belong in `src/demo/` now and the real API later.
 - `can(capability)` is added with the first gated action (returns `true` until auth exists).
@@ -420,6 +429,9 @@ sizes for one material, a sub-assembly with no rows below it, loops. Import is b
   Test suppliers: S-2001 plates (lead 10), S-2002 tube (lead 7). Stock 0. Customer C-1001 Apex Controls.
   Standard piece weights (test, steel 7850 kg/m³): pl12 353.25, pl10 294.375, pl8 235.5, tube 220 kg (18.34 kg/m).
   Quotation rates (seed): fabrication 25 per kg, overhead 12 %, margin 18 %.
+  Company SyncOne Demo Fabricators, Karnataka. GST tax codes GST18 / 12 / 5 / 0; SR130 HSN 7308, plates 7208, tube 7306,
+  all GST18. Payment terms Immediate, Net 30 / 45 / 60. Apex Controls (Karnataka) = CGST + SGST; the test suppliers
+  (Maharashtra, Chhattisgarh) = IGST.
   Warehouses: WH-MAIN Main Store (receiving), WH-SHOP Shop Floor (production), WH-FG FG Store (finished goods).
 - Demand: sales order `SO-26-00012` (customer reference `DEM-001`, from quotation QT-26-00031) Apex Controls, SR130 × 500,
   due 15-Feb-2027, the only Confirmed order (SO-26-00008 and SO-26-00013 are Shipped). Costed at the seed rates:
@@ -469,8 +481,8 @@ a start date in the past) · **Session** one screen opened in a tab.
 - Follow the **Karpathy guidelines** skill (`.claude/skills/karpathy-guidelines/SKILL.md`): think
   before coding and state assumptions, simplicity first, surgical changes, and verifiable success criteria.
 - Build **step by step** (§8). Show the result and wait for approval before the next step.
-  Current plan: step 1 done (lean menu), step 2 done (overview screens), step 3 done (GRN + inspection), step 4 done (transfers + shop floor), step 5 done (cutting + assembly orders), step 6 done (costed quotation → sales order → demand, awaiting review;
-  needs `pnpm db:setup` once for the new seed columns). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
+  Current plan: step 1 done (lean menu), step 2 done (overview screens), step 3 done (GRN + inspection), step 4 done (transfers + shop floor), step 5 done (cutting + assembly orders), step 6 done (costed quotation → sales order → demand),
+  step 7 done (invoicing with GST, awaiting review; needs `pnpm db:setup` once for the new seed tables and columns). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
   panel and bulk release, Production / Purchase Orders, Data Import for BOM / demand / stock).
   Phase 2 extras done: record detail tabs (`?id=`, General + sub-grid tabs from entity `lines`, `Related ▾`),
   link cells between records, the BOM tree view (`features/mfg/bom.tsx`, `demo/bom.ts`), and the

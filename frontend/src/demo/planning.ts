@@ -4,11 +4,12 @@ import { byLength, footprint, netPerFg, pieceMeasure, runMrp, stdMeasure, wholeP
 import { clean } from './nesting'
 import { FORMATS, checkBom, checkDemand, sheetRows, type BomRecord } from './import'
 import { printPurchaseOrder } from './po-document'
-import { SAMPLE_BOM, SAMPLE_CUSTOMERS, SAMPLE_DEMAND, SAMPLE_PRICES, SAMPLE_SUPPLIERS, SAMPLE_WEIGHTS } from './sample'
+import { SAMPLE_BOM, SAMPLE_COMPANY, SAMPLE_CUSTOMERS, SAMPLE_DEMAND, SAMPLE_ITEM_TAX, SAMPLE_PRICES, SAMPLE_SUPPLIERS, SAMPLE_TAX_CODES, SAMPLE_TERMS, SAMPLE_WEIGHTS } from './sample'
 import { groupRows } from './item-groups'
 import { onHandOf, statusOf, stockChange, type Movement, type StockStatus } from './stock'
 import { SEED_WAREHOUSES, mergeWarehouses, warehouseFor, type Warehouse } from './warehouses'
 import { costQuote, total, type Costing, type Rates } from './costing'
+import { dueOf, invoiceLine, invoiceTotals, matchNote, supplyOf, type Company, type Invoice, type PaymentTerm, type TaxCode } from './invoices'
 
 // The MRP demo's in-browser "backend": inputs load from the demo database once; uploads, MRP runs, releases,
 // receipts and completions live here (a page refresh starts again). Components only read state and call actions.
@@ -93,6 +94,10 @@ interface State {
   demand: Demand[] // the open sales order lines (always set together with salesOrders)
   quotations: Quotation[]
   salesOrders: SalesOrder[]
+  invoices: Invoice[] // sales and purchase invoices posted here
+  company?: Company
+  taxCodes: TaxCode[]
+  terms: PaymentTerm[]
   orders: PlannedOrder[]
   receipts: Row[] // goods receipts (GRN) posted here
   inspections: Inspection[]
@@ -108,7 +113,7 @@ interface State {
   log: { at: string; text: string }[]
 }
 
-const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], quotations: [], salesOrders: [], orders: [], receipts: [], inspections: [], movements: [], transfers: [], warehouses: [], returns: [], prices: [], suppliers: [], customers: [], runs: [], stale: null, log: [] }
+const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], quotations: [], salesOrders: [], invoices: [], taxCodes: [], terms: [], orders: [], receipts: [], inspections: [], movements: [], transfers: [], warehouses: [], returns: [], prices: [], suppliers: [], customers: [], runs: [], stale: null, log: [] }
 let state: State = EMPTY
 const seq = { planned: 0, MO: 0, PO: 0, GR: 0, IN: 0, RT: 0, TR: 0, run: 0 }
 const listeners = new Set<() => void>()
@@ -143,8 +148,11 @@ export function loadPlanning() {
     fetchRows<Quotation>('v_quotations', 'no'),
     fetchRows<SalesOrder>('v_sales_orders', 'no'),
     fetchRows<Row>('v_doc_lines', 'id'),
+    fetchRows<Company>('company', 'name'),
+    fetchRows<TaxCode>('tax_codes', 'code'),
+    fetchRows<PaymentTerm>('payment_terms', 'days'),
   ]).then(
-    ([items, bom, stock, prices, suppliers, customers, warehouses, quotes, orders, docLines]) => {
+    ([items, bom, stock, prices, suppliers, customers, warehouses, quotes, orders, docLines, [company], taxCodes, terms]) => {
       const linesOf = (no: string) => docLines.filter((l) => l.doc_no === no)
         .map((l) => ({ item_code: String(l.item_code), qty: Number(l.qty), price: l.price == null ? undefined : Number(l.price) }))
       // A quotation's costing is worked out once, as at loading (what it cost when it was quoted)
@@ -154,7 +162,10 @@ export function loadPlanning() {
       })
       const salesOrders = orders.map((o) => ({ ...o, lines: linesOf(o.no) }))
       set(
-        { status: 'ready', items, bom, stock, prices, suppliers, customers, warehouses: mergeWarehouses(warehouses), quotations, salesOrders, demand: demandOf(salesOrders) },
+        {
+          status: 'ready', items, bom, stock, prices, suppliers, customers, warehouses: mergeWarehouses(warehouses), quotations, salesOrders,
+          demand: demandOf(salesOrders), company, taxCodes, terms,
+        },
         `Loaded ${items.length} items, ${bom.length} BOM lines, ${quotations.length} quotations and ${salesOrders.length} sales orders`,
       )
     },
@@ -500,8 +511,11 @@ export const planning = {
     planning.importDemand(checkDemand(sheetRows(SAMPLE_DEMAND, FORMATS.demand.columns), state).map((r) => r.record))
     if (!state.prices.length) set({ prices: SAMPLE_PRICES, suppliers: SAMPLE_SUPPLIERS })
     if (!state.warehouses.length) set({ warehouses: SEED_WAREHOUSES })
-    // Standard piece weights are not in the BOM file: test values (as in db/demo.sql) for quotation costing
-    set({ items: state.items.map((i) => ({ ...i, std_weight_kg: i.std_weight_kg ?? SAMPLE_WEIGHTS[i.code] })) }, 'Sample data loaded: SR130 Beam BOM (7 parts) and demand DEM-001 for 500')
+    if (!state.company) set({ company: SAMPLE_COMPANY })
+    if (!state.taxCodes.length) set({ taxCodes: SAMPLE_TAX_CODES, terms: SAMPLE_TERMS })
+    // Weights, HSN and GST tax codes are not in the BOM file: test values (as in db/demo.sql) for costing and invoices
+    const tax = (code: string) => SAMPLE_ITEM_TAX[code] ?? {}
+    set({ items: state.items.map((i) => ({ ...i, std_weight_kg: i.std_weight_kg ?? SAMPLE_WEIGHTS[i.code], hsn: i.hsn ?? tax(i.code).hsn, tax_code: i.tax_code ?? tax(i.code).tax_code })) }, 'Sample data loaded: SR130 Beam BOM (7 parts) and demand DEM-001 for 500')
   },
 
   /** A costed Draft quotation for one finished good. Returns its number. */
@@ -569,6 +583,74 @@ export const planning = {
     return so.no
   },
 
+  /**
+   * Sales invoice for a whole Confirmed sales order: the goods leave the FG store with it (the invoice goes with the
+   * delivery) and the order is Shipped. GST by the customer's state. Returns the invoice number.
+   */
+  invoiceSale(soNo: string, v: Record<string, string> = {}) {
+    const so = state.salesOrders.find((o) => o.no === soNo)
+    if (!so || so.status !== 'Confirmed') throw new Error(`Sales order ${soNo} cannot be invoiced while it is ${so?.status ?? 'unknown'}`)
+    const customer = state.customers.find((c) => c.code === so.customer_code)
+    const supply = supplyOf(state.company, so.customer_name, customer?.state)
+    const itemOf = new Map(state.items.map((i) => [i.code, i]))
+    const lines = so.lines.map((l, i) => {
+      const price = given(v[`price_${i}`]) ?? l.price
+      if (price === undefined) throw new Error(`Give the price of ${l.item_code}`)
+      return invoiceLine(itemOf.get(l.item_code), state.taxCodes, l.qty, price, supply)
+    })
+    const no = nextNo('SI', state.invoices.map((x) => x.no))
+    const fg = whOf('Finished goods')
+    const c = change()
+    try {
+      lines.forEach((l) => c.take(l.item_code, l.qty, 'Available', { type: 'Sales invoice', doc: no }, fg))
+    } catch (e) {
+      throw new Error(`Not enough available stock in ${whName(fg)} to invoice ${soNo}: ${(e as Error).message}. Complete its production first.`)
+    }
+    const date = v.date || today()
+    const inv: Invoice = {
+      no, kind: 'Sales', party_code: customer?.code, party_name: so.customer_name, party_state: customer!.state!, supply, date,
+      terms: customer?.payment_terms, due_date: dueOf(date, customer?.payment_terms, state.terms), order_no: soNo, status: 'Open', lines,
+    }
+    const salesOrders = state.salesOrders.map((o) => (o === so ? { ...o, status: 'Shipped' as const } : o))
+    set({ ...c.saved(), invoices: [...state.invoices, inv], salesOrders, demand: demandOf(salesOrders) }, `${no}: ${soNo} invoiced to ${so.customer_name} (${supply}), goods shipped`)
+    return no
+  },
+
+  /**
+   * Supplier invoice for a received purchase order, checked against the PO price and the pieces accepted at the
+   * goods receipt (three-way match). A difference blocks it until it is released. Returns the invoice number.
+   */
+  invoicePurchase(poNo: string, v: Record<string, string> = {}) {
+    const pos = purchasesOf(poNo)
+    if (!pos.length || pos.some((o) => o.status !== 'Received')) throw new Error(`Purchase order ${poNo} must be received before its invoice is entered`)
+    if (state.invoices.some((x) => x.kind === 'Purchase' && x.order_no === poNo)) throw new Error(`${poNo} already has an invoice`)
+    if (!v.supplier_invoice_no?.trim()) throw new Error('Give the supplier invoice number')
+    const supplier = state.suppliers.find((x) => x.code === pos[0].supplier_code)
+    const supply = supplyOf(state.company, pos[0].supplier_name ?? 'The supplier', supplier?.state)
+    const itemOf = new Map(state.items.map((i) => [i.code, i]))
+    const lines = pos.map((o) => {
+      const received = acceptedPieces(poNo, o)
+      const price = given(v[`price_${o.item_code}`]) ?? o.price
+      if (price === undefined) throw new Error(`Give the price of ${o.item_code}`)
+      const item = itemOf.get(o.item_code)
+      const line = { ...invoiceLine(item, state.taxCodes, given(v[`qty_${o.item_code}`]) ?? received, price, supply), uom: pieceUnit(item), ordered_price: o.price, received }
+      return { ...line, note: matchNote(line) }
+    })
+    const date = v.date || today()
+    const inv: Invoice = {
+      no: nextNo('PI', state.invoices.map((x) => x.no)), kind: 'Purchase', party_code: supplier?.code, party_name: pos[0].supplier_name ?? '',
+      party_state: supplier!.state!, supply, date, terms: supplier?.payment_terms, due_date: dueOf(date, supplier?.payment_terms, state.terms),
+      order_no: poNo, supplier_invoice_no: v.supplier_invoice_no.trim(), status: lines.some((l) => l.note) ? 'Blocked' : 'Open', lines,
+    }
+    set({ invoices: [...state.invoices, inv] }, `${inv.no}: supplier invoice ${inv.supplier_invoice_no} for ${poNo}${inv.status === 'Blocked' ? ', blocked: does not match' : ', matched'}`)
+    return inv.no
+  },
+
+  /** Blocked purchase invoice -> Open: the difference is accepted. */
+  releaseInvoice(no: string) {
+    set({ invoices: state.invoices.map((x) => (x.no === no && x.status === 'Blocked' ? { ...x, status: 'Open' as const } : x)) }, `${no} released for payment`)
+  },
+
   /** Shipped sales order -> Closed. */
   closeSalesOrder(no: string) {
     set({ salesOrders: state.salesOrders.map((o) => (o.no === no ? { ...o, status: 'Closed' as const } : o)) }, `${no} closed`)
@@ -576,8 +658,11 @@ export const planning = {
 
   importBom(records: BomRecord[]) {
     const byCode = new Map(state.items.map((i) => [i.code, i]))
-    // The BOM file has no weights: an item keeps the standard piece weight it had
-    records.flatMap((r) => r.items).forEach((i) => byCode.set(i.code, { ...i, std_weight_kg: i.std_weight_kg ?? byCode.get(i.code)?.std_weight_kg }))
+    // The BOM file has no weight, HSN or tax code: an item keeps the ones it had
+    records.flatMap((r) => r.items).forEach((i) => {
+      const old = byCode.get(i.code)
+      byCode.set(i.code, { ...i, std_weight_kg: i.std_weight_kg ?? old?.std_weight_kg, hsn: i.hsn ?? old?.hsn, tax_code: i.tax_code ?? old?.tax_code })
+    })
     const lines = records.flatMap((r) => r.line ?? [])
     const parents = new Set(lines.map((l) => l.parent_code))
     set(
@@ -670,6 +755,18 @@ export function planningForm(s: State, source: string): CreateForm | undefined {
   }
 }
 
+/** A typed form value as a number, or undefined when left empty. */
+const given = (x?: string) => (x?.trim() ? Number(x) : undefined)
+
+/** Unit of whole standard pieces: bars for a tube / section, sheets for a plate. */
+const pieceUnit = (item?: Item) => (item?.uom === 'mm' ? 'bars' : 'sheets')
+
+/** Standard pieces of one material of a purchase order that were accepted (received minus rejected in inspection). */
+function acceptedPieces(poNo: string, o: PlannedOrder) {
+  const rejected = state.inspections.filter((x) => x.po_no === poNo && x.item_code === o.item_code).reduce((n, x) => n + (x.rejected ?? 0), 0)
+  return (o.buy ?? []).reduce((n, p) => n + p.count, 0) - rejected
+}
+
 /** Size of one standard piece of a raw material (mm² or mm), or undefined for anything else. */
 function stdOf(item?: Item) {
   if (!item?.std_length) return undefined
@@ -739,7 +836,22 @@ export function planningRows(s: State, source: string): Row[] | undefined {
     case 'v_sales_orders':
       return s.salesOrders.map(({ lines, ...o }) => ({
         ...o, items: lines.map((l) => l.item_code).join(', '), amount: total(lines.map((l) => (l.price == null ? undefined : l.qty * l.price))),
+        invoice_no: s.invoices.find((x) => x.kind === 'Sales' && x.order_no === o.no)?.no,
       }))
+    case 'sales_invoices':
+    case 'purchase_invoices':
+      return s.invoices.filter((x) => x.kind === (source === 'sales_invoices' ? 'Sales' : 'Purchase')).map(({ lines, ...x }) => ({
+        ...x, ...invoiceTotals(lines), items: lines.map((l) => l.item_code).join(', '), match: lines.map((l) => l.note).filter(Boolean).join('; ') || undefined,
+      }))
+    case 'sales_invoice_lines':
+    case 'purchase_invoice_lines':
+      return s.invoices.filter((x) => x.kind === (source === 'sales_invoice_lines' ? 'Sales' : 'Purchase')).flatMap((x) =>
+        x.lines.map((l, i) => ({ ...l, id: `${x.no}-${i + 1}`, invoice_no: x.no, line: i + 1, description: itemOf.get(l.item_code)?.description })),
+      )
+    case 'tax_codes':
+      return s.taxCodes as unknown as Row[]
+    case 'payment_terms':
+      return s.terms as unknown as Row[]
     case 'sales_order_lines':
       return s.salesOrders.flatMap((o) =>
         o.lines.map((l, i) => ({
@@ -751,7 +863,7 @@ export function planningRows(s: State, source: string): Row[] | undefined {
       return s.orders as unknown as Row[]
     case 'production_orders':
       return released('Production').map((o) => ({
-        ...o, planned_order: o.id, lines_count: o.lines?.length ?? 0, std_uom: isCutting(o) ? (itemOf.get(o.item_code)?.uom === 'mm' ? 'bars' : 'sheets') : undefined,
+        ...o, planned_order: o.id, lines_count: o.lines?.length ?? 0, std_uom: isCutting(o) ? pieceUnit(itemOf.get(o.item_code)) : undefined,
         for_order: s.orders.find((p) => p.id === o.peg)?.order_no,
       }))
     case 'production_order_lines':
@@ -770,6 +882,7 @@ export function planningRows(s: State, source: string): Row[] | undefined {
           amount: amounts.every((a) => a !== undefined) ? clean(amounts.reduce((n, a) => n + a!, 0)) : undefined,
           start_date: os.map((o) => o.start_date).sort()[0], due_date: os.map((o) => o.due_date).sort()[0],
           planned_order: os.map((o) => o.id).join(', '), status: os[0].status,
+          invoice_no: s.invoices.find((x) => x.kind === 'Purchase' && x.order_no === no)?.no,
         }
       })
     }
@@ -855,6 +968,7 @@ export const PLANNING_SOURCES = new Set([
   'purchase_orders', 'purchase_order_lines', 'v_goods_receipts', 'purchase_returns', 'purchase_return_lines',
   'suppliers', 'customers', 'v_supplier_prices', 'item_groups', 'inspections', 'stock_movements',
   'warehouses', 'transfers', 'transfer_lines', 'v_quotations', 'quotation_lines', 'v_sales_orders', 'sales_order_lines',
+  'sales_invoices', 'sales_invoice_lines', 'purchase_invoices', 'purchase_invoice_lines', 'tax_codes', 'payment_terms',
 ])
 
 // Status actions on the planning documents (entity `actions`, called through lib/api send)
@@ -884,7 +998,26 @@ const ACTIONS: Record<string, Record<string, Action>> = {
     lose: { from: ['Draft', 'Sent'], run: (r) => planning.setQuoteStatus(String(r.no), 'Lost'), note: '' },
   },
   v_sales_orders: {
+    invoice: {
+      from: ['Confirmed'],
+      run: (r, v) => planning.invoiceSale(String(r.no), v),
+      note: 'The goods left the FG store. See Sales Invoices.',
+      form: (r) => ({
+        title: `Sales invoice for ${String(r.no)}`,
+        save: 'Post invoice',
+        intro: `${String(r.customer_name)}: the whole order is invoiced and shipped from the FG store. GST by the customer's state (same state as the company: CGST + SGST, otherwise IGST).`,
+        fields: [
+          { key: 'date', label: 'Invoice date', type: 'date', value: today() },
+          ...state.salesOrders.find((o) => o.no === r.no)!.lines.map((l, i): FormField => ({
+            key: `price_${i}`, label: `Price per unit · ${l.item_code} × ${l.qty}`, type: 'number', value: l.price != null ? String(l.price) : undefined,
+          })),
+        ],
+      }),
+    },
     close: { from: ['Shipped'], run: (r) => planning.closeSalesOrder(String(r.no)), note: '' },
+  },
+  purchase_invoices: {
+    release: { from: ['Blocked'], run: (r) => planning.releaseInvoice(String(r.no)), note: 'The difference is accepted; the invoice can be paid.' },
   },
   purchase_orders: {
     receive: {
@@ -900,6 +1033,27 @@ const ACTIONS: Record<string, Record<string, Action>> = {
     },
     return: { from: ['Received'], run: (r) => planning.returnLeftover(String(r.order_no)), note: 'See Purchase Returns.' },
     pdf: { from: ['Released', 'Received'], run: (r) => planning.print(String(r.order_no)), note: 'Choose "Save as PDF" in the print dialog.' },
+    invoice: {
+      from: ['Received'],
+      run: (r, v) => planning.invoicePurchase(String(r.order_no), v),
+      note: 'See Purchase Invoices. A blocked invoice shows what does not match.',
+      form: (r) => ({
+        title: `Supplier invoice for ${String(r.order_no)}`,
+        save: 'Post invoice',
+        intro: `${String(r.supplier_name)}. Checked against the PO price and the pieces accepted at the goods receipt; a difference blocks the invoice.`,
+        fields: [
+          { key: 'supplier_invoice_no', label: 'Supplier invoice no', type: 'text' },
+          { key: 'date', label: 'Invoice date', type: 'date', value: today() },
+          ...purchasesOf(String(r.order_no)).flatMap((o): FormField[] => {
+            const unit = pieceUnit(state.items.find((i) => i.code === o.item_code))
+            return [
+              { key: `qty_${o.item_code}`, label: `${o.item_code}: ${unit} invoiced`, type: 'number', value: String(acceptedPieces(String(r.order_no), o)) },
+              { key: `price_${o.item_code}`, label: `${o.item_code}: price per piece`, type: 'number', value: o.price != null ? String(o.price) : undefined },
+            ]
+          }),
+        ],
+      }),
+    },
   },
   purchase_returns: {
     ship: { from: ['Open'], run: (r) => planning.shipReturn(String(r.order_no)), note: 'The material was taken out of Stock On Hand.' },

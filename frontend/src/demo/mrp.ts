@@ -14,6 +14,8 @@ export interface Item {
   std_width?: number | null
   std_thickness?: number | null
   std_weight_kg?: number | null // weight of one standard piece; empty until the client gives it
+  hsn?: string | null // invoices
+  tax_code?: string | null // GST tax code (invoices)
 }
 /** One BOM row. A row with `material` is a part cut from that raw material; without it, a sub-assembly. */
 export interface BomLine {

@@ -34,9 +34,9 @@ export const MODULES: ModuleDef[] = [
     Production: [['Production Orders', list('production_order')]],
   }),
   defineModule('inv', 'Invoicing', ReceiptText, 7, {
-    Sales: ['Sales Invoices'],
-    Purchase: ['Purchase Invoices'],
-    Setup: ['GST Tax Codes', 'Payment Terms'],
+    Sales: [['Sales Invoices', list('sales_invoice', 7)]],
+    Purchase: [['Purchase Invoices', list('purchase_invoice', 7)]],
+    Setup: [['GST Tax Codes', list('tax_code', 7)], ['Payment Terms', list('payment_term', 7)]],
   }),
   defineModule('fin', 'Finance', Landmark, 8, {
     'General Ledger': ['Chart of Accounts', 'Journal Entries', 'Trial Balance'],

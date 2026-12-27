@@ -3,6 +3,7 @@
 // gives real ones; they match db/demo.sql.
 import type { Customer, Supplier } from './planning'
 import type { SupplierPrice } from './mrp'
+import type { Company, PaymentTerm, TaxCode } from './invoices'
 
 const fg = ['SR130', 'Beam']
 export const SAMPLE_BOM: unknown[][] = [
@@ -33,6 +34,21 @@ export const SAMPLE_CUSTOMERS: Customer[] = [
 
 /** Weight of one standard piece, kg: test values for steel at 7850 kg/m³ (same as db/demo.sql). */
 export const SAMPLE_WEIGHTS: Record<string, number> = { pl12: 353.25, pl10: 294.375, pl8: 235.5, 'TSR200x100x4.0': 220 }
+
+/** Invoicing setup (same as db/demo.sql). HSN / GST tax code per item are not in the BOM file. */
+export const SAMPLE_COMPANY: Company = { name: 'SyncOne Demo Fabricators', state: 'Karnataka', gstin: '29AAACS0000A1Z5' }
+export const SAMPLE_TAX_CODES: TaxCode[] = [
+  { code: 'GST18', description: 'GST 18% (steel structures, plates, tubes)', rate: 18 }, { code: 'GST12', description: 'GST 12%', rate: 12 },
+  { code: 'GST5', description: 'GST 5%', rate: 5 }, { code: 'GST0', description: 'Nil rated', rate: 0 },
+]
+export const SAMPLE_TERMS: PaymentTerm[] = [
+  { code: 'Immediate', description: 'Due on the invoice date', days: 0 }, { code: 'Net 30', description: '30 days from the invoice date', days: 30 },
+  { code: 'Net 45', description: '45 days from the invoice date', days: 45 }, { code: 'Net 60', description: '60 days from the invoice date', days: 60 },
+]
+export const SAMPLE_ITEM_TAX: Record<string, { hsn: string; tax_code: string }> = {
+  SR130: { hsn: '7308', tax_code: 'GST18' }, 'TSR200x100x4.0': { hsn: '7306', tax_code: 'GST18' },
+  pl12: { hsn: '7208', tax_code: 'GST18' }, pl10: { hsn: '7208', tax_code: 'GST18' }, pl8: { hsn: '7208', tax_code: 'GST18' },
+}
 
 const price = (supplier: Supplier, item_code: string, p: number, lead_time_days: number): SupplierPrice =>
   ({ supplier_code: supplier.code, supplier_name: supplier.name, item_code, price: p, lead_time_days })

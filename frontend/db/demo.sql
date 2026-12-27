@@ -7,7 +7,7 @@ begin;
 
 drop view if exists v_demand, v_bom_lines, v_stock, v_supplier_prices, v_quotations, v_sales_orders,
   v_purchase_requisitions, v_purchase_orders, v_goods_receipts, v_shipments, v_doc_lines;
-drop table if exists doc_lines, transfers, shipments, goods_receipts, purchase_orders, purchase_requisitions,
+drop table if exists company, tax_codes, payment_terms, doc_lines, transfers, shipments, goods_receipts, purchase_orders, purchase_requisitions,
   sales_orders, quotations, supplier_prices, warehouses, demand, bom_lines, stock, customers, suppliers, items cascade;
 
 create table items (
@@ -20,7 +20,9 @@ create table items (
   std_length     numeric, -- raw material: the size the supplier sells (mm), from the BOM upload
   std_width      numeric,
   std_thickness  numeric,
-  std_weight_kg  numeric  -- weight of one standard piece; empty until the client gives it
+  std_weight_kg  numeric, -- weight of one standard piece; empty until the client gives it
+  hsn            text,    -- HSN code (sales / purchase invoices)
+  tax_code       text     -- GST tax code (tax_codes)
 );
 
 -- on_hand: pieces for finished goods and parts, total mm² for plates, total mm for tubes
@@ -45,6 +47,26 @@ create table bom_lines (
   wastage        numeric not null default 0, -- 0.1 = 10%
   cut_allowance  numeric not null default 0, -- mm per cut
   unique (parent_code, component_code)
+);
+
+-- Step 7: invoicing setup ------------------------------------------------------------------------
+
+create table company ( -- the one company the demo invoices for (GST: same state = CGST + SGST, else IGST)
+  name  text primary key,
+  state text not null,
+  gstin text
+);
+
+create table tax_codes (
+  code        text primary key,
+  description text not null,
+  rate        numeric not null -- GST % (split half CGST / half SGST within the state)
+);
+
+create table payment_terms (
+  code        text primary key, -- as used on customers / suppliers ('Net 30')
+  description text,
+  days        int not null
 );
 
 create table customers (
@@ -168,19 +190,19 @@ create table doc_lines (
 -- Standard sizes and prices are test values until the client gives real ones.
 
 -- std_weight_kg (one standard piece): test values for steel at 7850 kg/m³ (plate L × W × T; tube 18.34 kg/m)
-insert into items (code, description, item_type, item_group, uom, lead_time_days, std_length, std_width, std_thickness, std_weight_kg) values
-  ('SR130',          'Beam',               'Make', 'Finished goods', 'EA',  5, null,  null, null, null),
-  ('a2295',          'TSR200x100x4.0',     'Make', 'Parts',          'EA',  0, null,  null, null, null),
-  ('a2450',          'TSR200x100x4.0',     'Make', 'Parts',          'EA',  0, null,  null, null, null),
-  ('pl2938',         'pl12*207',           'Make', 'Parts',          'EA',  0, null,  null, null, null),
-  ('pl2939',         'pl12*135',           'Make', 'Parts',          'EA',  0, null,  null, null, null),
-  ('pl2940',         'pl10*54',            'Make', 'Parts',          'EA',  0, null,  null, null, null),
-  ('pl2941',         'pl12*120',           'Make', 'Parts',          'EA',  0, null,  null, null, null),
-  ('pl2943',         'pl8*207',            'Make', 'Parts',          'EA',  0, null,  null, null, null),
-  ('TSR200x100x4.0', 'Tube 200x100x4.0',   'Buy',  'Tubes',          'mm',  0, 12000, null, 4,    220),
-  ('pl12',           'Plate 12 mm',        'Buy',  'Plates',         'mm²', 0, 3000,  1250, 12,   353.25),
-  ('pl10',           'Plate 10 mm',        'Buy',  'Plates',         'mm²', 0, 3000,  1250, 10,   294.375),
-  ('pl8',            'Plate 8 mm',         'Buy',  'Plates',         'mm²', 0, 3000,  1250, 8,    235.5);
+insert into items (code, description, item_type, item_group, uom, lead_time_days, std_length, std_width, std_thickness, std_weight_kg, hsn, tax_code) values
+  ('SR130',          'Beam',               'Make', 'Finished goods', 'EA',  5, null,  null, null, null, '7308', 'GST18'),
+  ('a2295',          'TSR200x100x4.0',     'Make', 'Parts',          'EA',  0, null,  null, null, null, null, null),
+  ('a2450',          'TSR200x100x4.0',     'Make', 'Parts',          'EA',  0, null,  null, null, null, null, null),
+  ('pl2938',         'pl12*207',           'Make', 'Parts',          'EA',  0, null,  null, null, null, null, null),
+  ('pl2939',         'pl12*135',           'Make', 'Parts',          'EA',  0, null,  null, null, null, null, null),
+  ('pl2940',         'pl10*54',            'Make', 'Parts',          'EA',  0, null,  null, null, null, null, null),
+  ('pl2941',         'pl12*120',           'Make', 'Parts',          'EA',  0, null,  null, null, null, null, null),
+  ('pl2943',         'pl8*207',            'Make', 'Parts',          'EA',  0, null,  null, null, null, null, null),
+  ('TSR200x100x4.0', 'Tube 200x100x4.0',   'Buy',  'Tubes',          'mm',  0, 12000, null, 4,    220, '7306', 'GST18'),
+  ('pl12',           'Plate 12 mm',        'Buy',  'Plates',         'mm²', 0, 3000,  1250, 12,   353.25, '7208', 'GST18'),
+  ('pl10',           'Plate 10 mm',        'Buy',  'Plates',         'mm²', 0, 3000,  1250, 10,   294.375, '7208', 'GST18'),
+  ('pl8',            'Plate 8 mm',         'Buy',  'Plates',         'mm²', 0, 3000,  1250, 8,    235.5, '7208', 'GST18');
 
 insert into stock (item_code, warehouse, on_hand) values
   ('SR130', 'WH-MAIN', 0), ('TSR200x100x4.0', 'WH-MAIN', 0), ('pl12', 'WH-MAIN', 0), ('pl10', 'WH-MAIN', 0), ('pl8', 'WH-MAIN', 0);
@@ -193,6 +215,15 @@ insert into bom_lines (parent_code, component_code, qty_per, description, materi
   ('SR130', 'pl2940', 1, 'pl10*54',        'pl10',           10,  54,  135, 0.1),
   ('SR130', 'pl2941', 1, 'pl12*120',       'pl12',           12, 120,  207, 0.1),
   ('SR130', 'pl2943', 2, 'pl8*207',        'pl8',             8, 207,  250, 0.1);
+
+insert into company (name, state, gstin) values ('SyncOne Demo Fabricators', 'Karnataka', '29AAACS0000A1Z5');
+
+insert into tax_codes (code, description, rate) values
+  ('GST18', 'GST 18% (steel structures, plates, tubes)', 18), ('GST12', 'GST 12%', 12), ('GST5', 'GST 5%', 5), ('GST0', 'Nil rated', 0);
+
+insert into payment_terms (code, description, days) values
+  ('Immediate', 'Due on the invoice date', 0), ('Net 30', '30 days from the invoice date', 30),
+  ('Net 45', '45 days from the invoice date', 45), ('Net 60', '60 days from the invoice date', 60);
 
 insert into customers (code, name, city, state, payment_terms) values
   ('C-1001', 'Apex Controls',       'Bengaluru', 'Karnataka',   'Net 30'),
@@ -318,7 +349,7 @@ create view v_shipments with (security_invoker = true) as
 do $$
 declare t text;
 begin
-  foreach t in array array['items', 'stock', 'bom_lines', 'customers', 'suppliers', 'warehouses',
+  foreach t in array array['company', 'tax_codes', 'payment_terms', 'items', 'stock', 'bom_lines', 'customers', 'suppliers', 'warehouses',
     'supplier_prices', 'quotations', 'sales_orders', 'purchase_requisitions', 'purchase_orders', 'goods_receipts',
     'shipments', 'transfers', 'doc_lines']
   loop
@@ -333,9 +364,9 @@ begin
   end loop;
 end $$;
 
-revoke all on items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
+revoke all on company, tax_codes, payment_terms, items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
   purchase_requisitions, purchase_orders, goods_receipts, shipments, transfers, doc_lines from anon, authenticated;
-grant select on items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
+grant select on company, tax_codes, payment_terms, items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
   purchase_requisitions, purchase_orders, goods_receipts, shipments, transfers, doc_lines to anon, authenticated;
 
 commit;
