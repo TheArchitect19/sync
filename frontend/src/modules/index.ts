@@ -27,8 +27,8 @@ export const MODULES: ModuleDef[] = [
     Suppliers: [['Suppliers', list('supplier')], ['Supplier Prices', list('supplier_price')]],
   }),
   defineModule('wh', 'Warehouse', Warehouse, 3, {
-    Inbound: [['Goods Receipts', list('goods_receipt', 3)], 'Inspections'],
-    Stock: [['Stock On Hand', list('stock')], ['Transfers', list('transfer', 4)], 'Stock Movements'],
+    Inbound: [['Goods Receipts', list('goods_receipt', 3)], ['Inspections', list('inspection', 3)]],
+    Stock: [['Stock On Hand', list('stock')], ['Transfers', list('transfer', 4)], ['Stock Movements', list('stock_movement', 3)]],
     Setup: [['Warehouses', list('warehouse', 4)]],
   }),
   defineModule('mfg', 'Production', Factory, 5, {

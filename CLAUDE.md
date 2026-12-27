@@ -365,6 +365,11 @@ stock, and the client sends it back to the supplier with a purchase return (step
 8. Released orders count as supply on the next run; a re-run replaces only unreleased planned orders. Any
    upload after a run sets **out-of-date**. Receiving a PO adds its mm² / mm to stock; completing a
    production order issues cut parts and Actual material and adds the made item.
+   **Stock status** (`demo/stock.ts`): *Available*, *In inspection*, *Rejected*. A GRN with *Inspection required* puts
+   the material In inspection and opens one inspection per material (counted in standard pieces); the result moves
+   accepted pieces to Available and rejected ones to Rejected, with a purchase return (*Rejected in inspection*) to the
+   supplier. Production and leftover returns use only Available stock; MRP counts In inspection as incoming supply
+   (so a re-run does not buy it again) and ignores Rejected. Every stock change is logged (Stock Movements).
 9. The purchase order prints as a document (browser "Save as PDF", `demo/po-document.ts`).
 10. **Purchase return** (`RT-26-00001`): *Return leftover* on a received PO makes a return to the same supplier,
     per material = stock not needed by released (not completed) production orders, at most what that PO delivered,
@@ -413,7 +418,7 @@ Each step ends runnable (`pnpm dev`), type-checked, tested, and reviewed by the 
 |---|---|---|
 | **1. Lean menu** | The 10 modules of §5, demo mode removed, full catalog moved to `full-erp.ts` | Menu shows only §5; every entry opens |
 | **2. Overview screens** | Item overview (tiles: stock by status, demand, planned, POs, production orders; tabs; drill-down), then Customer and Supplier; Item Groups | Any number on an overview opens the records behind it |
-| **3. GRN + inspection** | *Inspection required* on a GRN; stock status In inspection / Available; Inspections (accept / reject qty, rejected → purchase return); Stock Movements | Only inspected stock is usable by MRP and production |
+| **3. GRN + inspection** | *Inspection required* on a GRN; stock status In inspection / Available / Rejected; Inspections (accept / reject pieces, rejected → purchase return); Stock Movements | Only accepted stock is usable by production; MRP counts stock in inspection as incoming |
 | **4. Transfers + shop floor** | Main Store → Shop Floor transfers; production takes material only from the Shop Floor | A production order cannot complete without shop-floor stock |
 | **5. Cutting + assembly orders** | One cutting order per raw material per FG order (parts and pieces, sheets / bars), due when the assembly starts; completing cutting adds cut parts, assembly adds the FG to the FG Store | SR130 × 500 = 1 assembly + 4 cutting orders |
 | **6. Quotation → Sales order → demand** | Costed quotation, *Accept* makes a sales order, MRP plans open sales orders | Customer Demand session removed |
@@ -441,7 +446,7 @@ a start date in the past) · **Session** one screen opened in a tab.
 - Follow the **Karpathy guidelines** skill (`.claude/skills/karpathy-guidelines/SKILL.md`): think
   before coding and state assumptions, simplicity first, surgical changes, and verifiable success criteria.
 - Build **step by step** (§8). Show the result and wait for approval before the next step.
-  Current plan: step 1 done (lean menu), step 2 done (overview screens, awaiting review). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
+  Current plan: step 1 done (lean menu), step 2 done (overview screens), step 3 done (GRN + inspection, awaiting review). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
   panel and bulk release, Production / Purchase Orders, Data Import for BOM / demand / stock).
   Phase 2 extras done: record detail tabs (`?id=`, General + sub-grid tabs from entity `lines`, `Related ▾`),
   link cells between records, the BOM tree view (`features/mfg/bom.tsx`, `demo/bom.ts`), and the
@@ -454,7 +459,9 @@ a start date in the past) · **Session** one screen opened in a tab.
 - **Menu scope (27-Dec-2026):** demo mode is gone; the menu is §5 (`src/modules/index.ts`). Screens for later live in
   `src/modules/full-erp.ts`; their entities' detail tabs and links stay hidden (`isHiddenEntity` in `lib/registry.ts`).
   Branch `full-erp` is the snapshot from before demo mode.
-  Execution lives in `demo/planning.ts`: *Receive (GRN)* on a purchase order posts a goods receipt and adds stock;
+  Execution lives in `demo/planning.ts`: *Receive (GRN)* on a purchase order asks *Inspection required* (an action
+  `form`, shown by `sessions/form-dialog.tsx`), posts a goods receipt and adds stock; *Record result* on an inspection
+  releases or rejects it;
   *Complete* on a production order issues its BOM components and adds the made item; *Close* follows;
   *Return leftover* on a received purchase order opens a purchase return, *Send back* takes it out of stock. A demand is
   *Ready to ship* once every order made for it is completed.

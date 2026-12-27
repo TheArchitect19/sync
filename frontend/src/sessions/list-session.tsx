@@ -7,7 +7,7 @@ import type { SessionDef } from '@/modules/define'
 import { Button } from '@/components/ui/button'
 import { DataGrid } from '@/components/ui/data-grid'
 import { DataState, PageHeader } from '@/components/ui/page'
-import { CreateDialog } from './create-dialog'
+import { FormDialog } from './form-dialog'
 import { RecordActions } from './record-actions'
 
 type Row = Record<string, unknown>
@@ -57,7 +57,7 @@ export function ListSession({ session, q: search }: { session: SessionDef; q?: s
           </>
         }
       />
-      {adding && form && <CreateDialog form={form} onClose={() => setAdding(false)} onCreated={() => setAdding(false)} />}
+      {adding && form && <FormDialog form={form} onClose={() => setAdding(false)} onDone={() => setAdding(false)} />}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-surface">
         <div className="flex items-center gap-2 border-b border-line2 px-3 py-2">
           <SearchBox value={q} onChange={setQ} placeholder={`Search ${entity.plural.toLowerCase()}…`} />

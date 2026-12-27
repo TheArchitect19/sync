@@ -25,7 +25,9 @@ const TABLES: Record<string, unknown[]> = {
 vi.mock('@/lib/db', () => ({ fetchRows: async (t: string) => TABLES[t] }))
 
 const { loadPlanning, planning, planningRows, planningState } = await import('./planning')
+const { onHandOf } = await import('./stock')
 const rows = (source: string) => planningRows(planningState(), source)!
+const last = (source: string) => rows(source)[rows(source).length - 1]
 const onHand = (code: string) => planningState().stock.filter((x) => x.item_code === code).reduce((n, x) => n + Number(x.on_hand), 0)
 
 describe('planning store', () => {
@@ -85,5 +87,43 @@ describe('planning store', () => {
     expect(rows('customers').map((c) => c.code)).toEqual(['C-1'])
     expect(rows('v_supplier_prices').map((p) => p.id)).toEqual(['S-1|PL', 'S-1|T'])
     expect(rows('item_groups').find((g) => g.code === 'PLATE')).toMatchObject({ parent: 'RM', level: 2, parent_description: 'Raw material' })
+  })
+
+  it('GRN with inspection: stock waits in inspection, is not usable, and MRP does not buy it again', () => {
+    planning.importDemand([{ id: 'D2', customer_name: 'Acme', item_code: 'FG-1', qty: 20, due_date: '2099-03-31' }])
+    planning.runMrp() // 10 FG-1 in stock: make 10, plates from stock, tube: 10 pieces of 600 = 10 bars of 1000
+    const planned = planningState().orders.filter((o) => o.status === 'Planned')
+    expect(planned.map((o) => [o.item_code, o.qty])).toEqual([['FG-1', 10], ['T', 6000]])
+    planning.release(planned.map((o) => o.id))
+    const po = String(last('purchase_orders').order_no)
+
+    const grn = planning.receive(po, true)
+    const stock = planningState().stock
+    expect([onHandOf(stock, 'T', 'In inspection'), onHandOf(stock, 'T')]).toEqual([10000, 0])
+    expect(last('v_goods_receipts')).toMatchObject({ no: grn, inspection: 'Required', status: 'In inspection' })
+    expect(rows('inspections')).toMatchObject([{ grn_no: grn, item_code: 'T', pieces: 10, piece_qty: 1000, status: 'Pending', supplier_code: 'S-1' }])
+    expect(() => planning.complete(String(last('production_orders').order_no))).toThrow(/T needs 6000, has 0/)
+
+    planning.runMrp()
+    expect(planningState().orders.filter((o) => o.status === 'Planned')).toEqual([]) // in inspection counts as supply
+  })
+
+  it('inspection result: accepted pieces become available, rejected go to a return that takes them out of stock', () => {
+    const ins = rows('inspections')[0]
+    expect(() => planning.inspect(String(ins.no), 11)).toThrow(/from 0 to 10/)
+    const rt = planning.inspect(String(ins.no), 7, 'Three bars bent')!
+    let stock = planningState().stock
+    expect(['Available', 'In inspection', 'Rejected'].map((st) => onHandOf(stock, 'T', st as 'Available'))).toEqual([7000, 0, 3000])
+    expect(rows('inspections')[0]).toMatchObject({ status: 'Partly accepted', accepted: 7, rejected: 3, remark: 'Three bars bent', return_no: rt })
+    expect(last('v_goods_receipts')).toMatchObject({ status: 'Posted' })
+    expect(last('purchase_returns')).toMatchObject({ order_no: rt, reason: 'Rejected in inspection', materials: 'T', amount: 60 })
+    expect(() => planning.inspect(String(ins.no), 6)).toThrow(/already Partly accepted/)
+
+    planning.shipReturn(rt)
+    stock = planningState().stock
+    expect([onHandOf(stock, 'T'), onHandOf(stock, 'T', 'Rejected')]).toEqual([7000, 0])
+    expect(rows('stock_movements').filter((m) => m.item_code === 'T').slice(0, 4).map((m) => [m.type, m.status, m.qty])).toEqual([
+      ['Purchase return', 'Rejected', -3000], ['Inspection', 'Rejected', 3000], ['Inspection', 'Available', 7000], ['Inspection', 'In inspection', -10000],
+    ])
   })
 })
