@@ -211,6 +211,7 @@ insert into suppliers (code, name, city, state, payment_terms) values
 
 insert into warehouses (code, name, city, kind) values
   ('WH-MAIN', 'Main Store',      'Bengaluru', 'Stores'),
+  ('WH-SHOP', 'Shop Floor',      'Bengaluru', 'Production'),
   ('WH-FG',   'Finished Goods',  'Bengaluru', 'Finished goods'),
   ('WH-QC',   'Quality Hold',    'Bengaluru', 'Quarantine');
 

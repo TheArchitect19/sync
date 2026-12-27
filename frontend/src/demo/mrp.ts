@@ -121,6 +121,19 @@ function addPart(parts: PlatePart[], l: BomLine, pieces: number) {
   }
 }
 
+/**
+ * Whole standard pieces (sheets / bars) the cut parts of some order lines of one material need: plates by sheet
+ * layout (no gap), tubes nested into bars. Parts already cut (from stock) are left out.
+ */
+export function wholePieces(lines: OrderLine[], m: Pick<Item, 'std_length' | 'std_width'>) {
+  const toCut = lines.map((l) => ({ l, n: clean(l.pieces - l.from_stock) })).filter((x) => x.n > 0)
+  if (!toCut.length || !(Number(m.std_length) > 0)) return 0
+  if (byLength(toCut[0].l))
+    return nestLengths(toCut.flatMap(({ l, n }) => Array<number>(Math.ceil(n)).fill(Number(l.length) + l.cut_allowance)), Number(m.std_length)).full
+  const parts = toCut.map(({ l, n }) => ({ part: l.part, length: Number(l.length) + l.cut_allowance, width: Number(l.width) + l.cut_allowance, pieces: n }))
+  return Math.ceil(plateLayouts(parts, Number(m.std_length), Number(m.std_width)).sheets)
+}
+
 /** mm² / mm a purchase line delivers. */
 export const pieceMeasure = (p: BuyPiece) => clean(p.count * p.length * (p.width ?? 1))
 

@@ -370,6 +370,10 @@ stock, and the client sends it back to the supplier with a purchase return (step
    accepted pieces to Available and rejected ones to Rejected, with a purchase return (*Rejected in inspection*) to the
    supplier. Production and leftover returns use only Available stock; MRP counts In inspection as incoming supply
    (so a re-run does not buy it again) and ignores Rejected. Every stock change is logged (Stock Movements).
+   **Warehouses** (`demo/warehouses.ts`) have a *use*: Receiving (Main Store: goods receipts), Production (Shop Floor:
+   the only place production takes material from), Finished goods (FG Store: a made item no BOM uses). The seed adds
+   these to the database's warehouses. *Transfer material* on a production order moves what it still needs from the
+   store to the shop floor, raw material as whole sheets / bars (same layout / nesting as MRP); transfers post at once.
 9. The purchase order prints as a document (browser "Save as PDF", `demo/po-document.ts`).
 10. **Purchase return** (`RT-26-00001`): *Return leftover* on a received PO makes a return to the same supplier,
     per material = stock not needed by released (not completed) production orders, at most what that PO delivered,
@@ -399,7 +403,8 @@ sizes for one material, a sub-assembly with no rows below it, loops. Import is b
   3825 mm × 1), `a2450` (tube, 242 × 2), `pl2938` (pl12, 207 × 250 × 1), `pl2939` (pl12, 135 × 207 × 1), `pl2940`
   (pl10, 54 × 135 × 1), `pl2941` (pl12, 120 × 207 × 1), `pl2943` (pl8, 207 × 250 × 2). The sheet shows Wastage 10% on plates; it is not used.
 - Standard sizes (client, 19-Dec-2026; per item later): plates 3000 × 1250 for pl8 / pl10 / pl12, tube 12000 mm (test value).
-  Test suppliers: S-2001 plates (lead 10), S-2002 tube (lead 7). Stock 0.
+  Test suppliers: S-2001 plates (lead 10), S-2002 tube (lead 7). Stock 0. Customer C-1001 Apex Controls.
+  Warehouses: WH-MAIN Main Store (receiving), WH-SHOP Shop Floor (production), WH-FG FG Store (finished goods).
 - Demand: `DEM-001` Apex Controls, SR130 × 500, due 15-Feb-2027.
 - Expected MRP result: 1 production order (500) and 4 purchases: pl12 15 × 3000×1250 (14.07 needed: pl2938 72 /
   pl2939 132 / pl2941 150 per sheet), pl8 14 (13.89: 72 per sheet), pl10 1 (0.99: 506 per sheet), tube 181 × 12000
@@ -446,7 +451,7 @@ a start date in the past) · **Session** one screen opened in a tab.
 - Follow the **Karpathy guidelines** skill (`.claude/skills/karpathy-guidelines/SKILL.md`): think
   before coding and state assumptions, simplicity first, surgical changes, and verifiable success criteria.
 - Build **step by step** (§8). Show the result and wait for approval before the next step.
-  Current plan: step 1 done (lean menu), step 2 done (overview screens), step 3 done (GRN + inspection, awaiting review). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
+  Current plan: step 1 done (lean menu), step 2 done (overview screens), step 3 done (GRN + inspection), step 4 done (transfers + shop floor, awaiting review). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
   panel and bulk release, Production / Purchase Orders, Data Import for BOM / demand / stock).
   Phase 2 extras done: record detail tabs (`?id=`, General + sub-grid tabs from entity `lines`, `Related ▾`),
   link cells between records, the BOM tree view (`features/mfg/bom.tsx`, `demo/bom.ts`), and the
@@ -461,7 +466,7 @@ a start date in the past) · **Session** one screen opened in a tab.
   Branch `full-erp` is the snapshot from before demo mode.
   Execution lives in `demo/planning.ts`: *Receive (GRN)* on a purchase order asks *Inspection required* (an action
   `form`, shown by `sessions/form-dialog.tsx`), posts a goods receipt and adds stock; *Record result* on an inspection
-  releases or rejects it;
+  releases or rejects it; *Transfer material* on a production order moves its material to the shop floor;
   *Complete* on a production order issues its BOM components and adds the made item; *Close* follows;
   *Return leftover* on a received purchase order opens a purchase return, *Send back* takes it out of stock. A demand is
   *Ready to ship* once every order made for it is completed.

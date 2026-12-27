@@ -28,8 +28,8 @@ export const MODULES: ModuleDef[] = [
   }),
   defineModule('wh', 'Warehouse', Warehouse, 3, {
     Inbound: [['Goods Receipts', list('goods_receipt', 3)], ['Inspections', list('inspection', 3)]],
-    Stock: [['Stock On Hand', list('stock')], ['Transfers', list('transfer', 4)], ['Stock Movements', list('stock_movement', 3)]],
-    Setup: [['Warehouses', list('warehouse', 4)]],
+    Stock: [['Stock On Hand', list('stock')], ['Transfers', list('transfer')], ['Stock Movements', list('stock_movement', 3)]],
+    Setup: [['Warehouses', list('warehouse')]],
   }),
   defineModule('mfg', 'Production', Factory, 5, {
     Production: [['Production Orders', list('production_order')]],

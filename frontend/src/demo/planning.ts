@@ -1,12 +1,13 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { fetchRows } from '@/lib/db'
-import { byLength, footprint, netPerFg, pieceMeasure, runMrp, stdMeasure, type BomLine, type Demand, type Item, type PlannedOrder, type StockLine, type SupplierPrice } from './mrp'
+import { byLength, footprint, netPerFg, pieceMeasure, runMrp, stdMeasure, wholePieces, type BomLine, type Demand, type Item, type PlannedOrder, type StockLine, type SupplierPrice } from './mrp'
 import { clean } from './nesting'
 import { FORMATS, checkBom, checkDemand, sheetRows, type BomRecord } from './import'
 import { printPurchaseOrder } from './po-document'
 import { SAMPLE_BOM, SAMPLE_CUSTOMERS, SAMPLE_DEMAND, SAMPLE_PRICES, SAMPLE_SUPPLIERS } from './sample'
 import { groupRows } from './item-groups'
 import { onHandOf, statusOf, stockChange, type Movement, type StockStatus } from './stock'
+import { SEED_WAREHOUSES, mergeWarehouses, warehouseFor, type Warehouse } from './warehouses'
 
 // The MRP demo's in-browser "backend": inputs load from the demo database once; uploads, MRP runs, releases,
 // receipts and completions live here (a page refresh starts again). Components only read state and call actions.
@@ -26,6 +27,16 @@ export interface PurchaseReturn {
   reason: 'Leftover' | 'Rejected in inspection'
   lines: { item_code: string; qty: number; uom: string; price?: number; status?: StockStatus }[] // qty in mm² (plate) / mm (tube); status: stock it leaves
 }
+/** Stock moved between warehouses; posted at once. */
+export interface Transfer {
+  no: string // TR-26-00001
+  from_warehouse: string
+  to_warehouse: string
+  transfer_date: string
+  status: 'Done'
+  mo_no?: string // made for this production order
+  lines: { item_code: string; qty: number; uom: string; pieces?: number }[] // pieces: whole standard pieces moved
+}
 /** Incoming inspection of one material of a goods receipt, counted in standard pieces (sheets / bars). */
 export interface Inspection {
   no: string // IN-26-00001
@@ -35,6 +46,7 @@ export interface Inspection {
   supplier_code?: string
   supplier_name?: string
   date: string
+  warehouse?: string // where the goods receipt put it
   pieces: number // standard pieces received
   piece_qty: number // mm² / mm in one piece
   uom: string
@@ -56,6 +68,8 @@ interface State {
   receipts: Row[] // goods receipts (GRN) posted here
   inspections: Inspection[]
   movements: Movement[]
+  transfers: Transfer[]
+  warehouses: Warehouse[]
   returns: PurchaseReturn[]
   prices: SupplierPrice[] // cheapest first: a material is bought from the first supplier of its item
   suppliers: Supplier[]
@@ -65,9 +79,9 @@ interface State {
   log: { at: string; text: string }[]
 }
 
-const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], orders: [], receipts: [], inspections: [], movements: [], returns: [], prices: [], suppliers: [], customers: [], runs: [], stale: null, log: [] }
+const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], orders: [], receipts: [], inspections: [], movements: [], transfers: [], warehouses: [], returns: [], prices: [], suppliers: [], customers: [], runs: [], stale: null, log: [] }
 let state: State = EMPTY
-const seq = { planned: 0, MO: 0, PO: 0, GR: 0, IN: 0, RT: 0, run: 0 }
+const seq = { planned: 0, MO: 0, PO: 0, GR: 0, IN: 0, RT: 0, TR: 0, run: 0 }
 const listeners = new Set<() => void>()
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0')
@@ -97,9 +111,10 @@ export function loadPlanning() {
     fetchRows<SupplierPrice>('v_supplier_prices', 'price'),
     fetchRows<Supplier>('suppliers', 'code'),
     fetchRows<Customer>('customers', 'code'),
+    fetchRows<Warehouse>('warehouses', 'code'),
   ]).then(
-    ([items, bom, stock, demand, prices, suppliers, customers]) =>
-      set({ status: 'ready', items, bom, stock, demand, prices, suppliers, customers }, `Loaded ${items.length} items, ${bom.length} BOM lines and ${demand.length} demand lines`),
+    ([items, bom, stock, demand, prices, suppliers, customers, warehouses]) =>
+      set({ status: 'ready', items, bom, stock, demand, prices, suppliers, customers, warehouses: mergeWarehouses(warehouses) }, `Loaded ${items.length} items, ${bom.length} BOM lines and ${demand.length} demand lines`),
     (e: Error) => {
       // No demo database (e.g. no .env.local): start from the built-in sample so the MRP can still be shown
       set({ status: 'ready' }, `Demo database not reachable (${e.message})`)
@@ -128,7 +143,22 @@ export function usePlanning(enabled = true) {
 
 const outOfDate = (why: string) => (state.runs.length ? why : null)
 
-const onHand = (code: string, status?: StockStatus) => onHandOf(state.stock, code, status)
+const onHand = (code: string, status?: StockStatus, warehouse?: string) => onHandOf(state.stock, code, status, warehouse)
+const whOf = (use: Warehouse['use'] & string) => warehouseFor(state.warehouses, use)
+const whName = (code?: string) => state.warehouses.find((w) => w.code === code)?.name ?? code ?? 'any warehouse'
+
+/** What a production order uses up: cut parts already in stock, raw material (Actual) and sub-assemblies. */
+function materialNeed(mo: PlannedOrder) {
+  const need = new Map<string, number>()
+  const add = (code: string, qty: number) => qty > 0 && need.set(code, clean((need.get(code) ?? 0) + qty))
+  for (const l of mo.lines ?? []) {
+    if (l.material) {
+      add(l.part, l.from_stock)
+      add(l.material, l.actual)
+    } else add(l.part, l.pieces)
+  }
+  return need
+}
 
 /** A batch of stock changes; save it with `saved()` in the same `set` as the documents it belongs to. */
 const change = () => {
@@ -204,19 +234,21 @@ export const planning = {
     const no = `GR-${year}-${pad(++seq.GR, 5)}`
     const c = change()
     const inspections: Inspection[] = []
+    const wh = whOf('Receiving')
     for (const o of lines) {
       const qty = clean((o.buy ?? []).reduce((n, p) => n + pieceMeasure(p), 0))
-      c.add(o.item_code, qty, inspect ? 'In inspection' : 'Available', { type: 'Goods receipt', doc: no })
+      c.add(o.item_code, qty, inspect ? 'In inspection' : 'Available', { type: 'Goods receipt', doc: no }, wh)
       const pieces = (o.buy ?? []).reduce((n, p) => n + p.count, 0)
       if (inspect && pieces)
         inspections.push({
           no: `IN-${year}-${pad(++seq.IN, 5)}`, grn_no: no, po_no: poNo, item_code: o.item_code, supplier_code: o.supplier_code,
-          supplier_name: o.supplier_name, date: today(), pieces, piece_qty: clean(qty / pieces), uom: o.uom, status: 'Pending',
+          supplier_name: o.supplier_name, date: today(), warehouse: c.stock.find((s) => s.item_code === o.item_code && statusOf(s) === 'In inspection')?.warehouse,
+          pieces, piece_qty: clean(qty / pieces), uom: o.uom, status: 'Pending',
         })
     }
     const grn: Row = {
       no, po_no: poNo, supplier_code: lines[0].supplier_code, supplier_name: lines[0].supplier_name, receipt_date: today(),
-      warehouse: c.stock.find((s) => s.item_code === lines[0].item_code)?.warehouse, materials: lines.map((o) => o.item_code).join(', '),
+      warehouse: wh ?? c.stock.find((s) => s.item_code === lines[0].item_code)?.warehouse, materials: lines.map((o) => o.item_code).join(', '),
       inspection: inspect ? 'Required' : 'Not required', status: inspect ? 'In inspection' : 'Posted',
     }
     set(
@@ -241,8 +273,8 @@ export const planning = {
     const c = change()
     const why = { type: 'Inspection', doc: inNo }
     c.take(ins.item_code, ins.pieces * ins.piece_qty, 'In inspection', why)
-    c.add(ins.item_code, accepted * ins.piece_qty, 'Available', why)
-    c.add(ins.item_code, rejected * ins.piece_qty, 'Rejected', why)
+    c.add(ins.item_code, accepted * ins.piece_qty, 'Available', why, ins.warehouse)
+    c.add(ins.item_code, rejected * ins.piece_qty, 'Rejected', why, ins.warehouse)
     let rt: PurchaseReturn | undefined
     if (rejected) {
       const price = purchasesOf(ins.po_no).find((o) => o.item_code === ins.item_code)?.price
@@ -269,20 +301,19 @@ export const planning = {
   complete(moNo: string) {
     const mo = state.orders.find((o) => o.kind === 'Production' && o.order_no === moNo)
     if (!mo || mo.status !== 'Released') throw new Error(`Production order ${moNo} cannot be completed while it is ${mo?.status ?? 'unknown'}`)
-    const need = new Map<string, number>()
-    const add = (code: string, qty: number) => qty > 0 && need.set(code, clean((need.get(code) ?? 0) + qty))
-    for (const l of mo.lines ?? []) {
-      if (l.material) {
-        add(l.part, l.from_stock)
-        add(l.material, l.actual)
-      } else add(l.part, l.pieces)
-    }
-    const short = [...need].filter(([code, qty]) => onHand(code) < qty)
+    const need = materialNeed(mo)
+    const shop = whOf('Production')
+    const short = [...need].filter(([code, qty]) => onHand(code, 'Available', shop) < qty)
     if (short.length)
-      throw new Error(`Not enough available stock to complete ${moNo}: ${short.map(([code, qty]) => `${code} needs ${qty}, has ${onHand(code)}`).join('; ')}. Receive (and inspect) or make these first.`)
+      throw new Error(
+        `Not enough available stock in ${whName(shop)} to complete ${moNo}: ${short.map(([code, qty]) => `${code} needs ${qty}, has ${onHand(code, 'Available', shop)}`).join('; ')}. ` +
+          (shop ? 'Use Transfer material to bring it from the store (receive and inspect it first).' : 'Receive (and inspect) or make these first.'),
+      )
     const c = change()
-    need.forEach((qty, code) => c.take(code, qty, 'Available', { type: 'Issue to production', doc: moNo }))
-    c.add(mo.item_code, mo.qty, 'Available', { type: 'Production receipt', doc: moNo })
+    need.forEach((qty, code) => c.take(code, qty, 'Available', { type: 'Issue to production', doc: moNo }, shop))
+    // A finished good goes to the finished goods store; something used in another BOM stays on the shop floor
+    const usedLater = state.bom.some((b) => b.component_code === mo.item_code)
+    c.add(mo.item_code, mo.qty, 'Available', { type: 'Production receipt', doc: moNo }, usedLater ? shop : whOf('Finished goods') ?? shop)
     set({ ...c.saved(), orders: state.orders.map((o) => (o === mo ? { ...o, status: 'Completed' as const } : o)) }, `${moNo}: ${mo.qty} ${mo.item_code} made, material issued`)
   },
 
@@ -319,6 +350,51 @@ export const planning = {
     set({ ...c.saved(), returns: state.returns.map((r) => (r === rt ? { ...r, status: 'Shipped' as const } : r)) }, `${rtNo} sent back to ${rt.supplier_name ?? 'supplier'}`)
   },
 
+  /** Moves available stock between warehouses at once. Lines in each item's unit (mm² / mm for raw material). */
+  transfer(from: string, to: string, lines: Transfer['lines'], moNo?: string) {
+    if (!from || !to || from === to) throw new Error('Choose two different warehouses')
+    if (!lines.length) throw new Error('Nothing to move')
+    const no = `TR-${today().slice(2, 4)}-${pad(++seq.TR, 5)}`
+    const c = change()
+    try {
+      for (const l of lines) {
+        c.take(l.item_code, l.qty, 'Available', { type: 'Transfer out', doc: no }, from)
+        c.add(l.item_code, l.qty, 'Available', { type: 'Transfer in', doc: no }, to)
+      }
+    } catch (e) {
+      seq.TR--
+      throw new Error(`Not enough available stock in ${whName(from)}: ${(e as Error).message}`)
+    }
+    const tr: Transfer = { no, from_warehouse: from, to_warehouse: to, transfer_date: today(), status: 'Done', mo_no: moNo, lines }
+    set({ ...c.saved(), transfers: [...state.transfers, tr] }, `${no}: ${lines.map((l) => l.item_code).join(', ')} moved from ${whName(from)} to ${whName(to)}`)
+    return no
+  },
+
+  /**
+   * Material for a production order, from the store to the shop floor: what the order uses minus what is already
+   * there. Plates and tubes move as whole standard pieces (sheet layout / nesting, as in MRP).
+   */
+  transferFor(moNo: string) {
+    const mo = state.orders.find((o) => o.kind === 'Production' && o.order_no === moNo)
+    if (!mo || mo.status !== 'Released') throw new Error(`Production order ${moNo} is not released`)
+    const shop = whOf('Production')
+    const store = whOf('Receiving')
+    if (!shop || !store) throw new Error('Set a Receiving and a Production warehouse first (Warehouses)')
+    const itemOf = new Map(state.items.map((i) => [i.code, i]))
+    const lines: Transfer['lines'] = []
+    materialNeed(mo).forEach((qty, code) => {
+      const item = itemOf.get(code)
+      const std = stdOf(item)
+      const there = onHand(code, 'Available', shop)
+      if (std && item) {
+        const pieces = Math.max(0, wholePieces((mo.lines ?? []).filter((l) => l.material === code), item) - Math.floor(clean(there / std)))
+        if (pieces) lines.push({ item_code: code, qty: clean(pieces * std), uom: item.uom, pieces })
+      } else if (qty > there) lines.push({ item_code: code, qty: clean(qty - there), uom: item?.uom ?? 'EA' })
+    })
+    if (!lines.length) throw new Error(`${whName(shop)} already has what ${moNo} needs`)
+    return planning.transfer(store, shop, lines, moNo)
+  },
+
   /** Completed production order -> Closed. */
   close(moNo: string) {
     const mo = state.orders.find((o) => o.kind === 'Production' && o.order_no === moNo)
@@ -344,6 +420,7 @@ export const planning = {
     planning.importDemand(checkDemand(sheetRows(SAMPLE_DEMAND, FORMATS.demand.columns), state).map((r) => r.record))
     if (!state.prices.length) set({ prices: SAMPLE_PRICES, suppliers: SAMPLE_SUPPLIERS })
     if (!state.customers.length) set({ customers: SAMPLE_CUSTOMERS })
+    if (!state.warehouses.length) set({ warehouses: SEED_WAREHOUSES })
     set({}, 'Sample data loaded: SR130 Beam BOM (7 parts) and demand DEM-001 for 500')
   },
 
@@ -405,6 +482,7 @@ export interface CreateForm { title: string; save: string; intro?: string; field
 
 /** New-record forms the planning store supports, by source (the real API will describe these the same way). */
 export function planningForm(s: State, source: string): CreateForm | undefined {
+  if (source === 'transfers') return transferForm(s)
   if (source !== 'v_demand') return undefined
   const itemOf = new Map(s.items.map((i) => [i.code, i]))
   const last = Math.max(0, ...s.demand.map((d) => Number(d.id.match(/(\d+)$/)?.[1] ?? 0)))
@@ -517,6 +595,14 @@ export function planningRows(s: State, source: string): Row[] | undefined {
       }))
     case 'stock_movements':
       return [...s.movements].reverse().map((m) => ({ ...m, description: itemOf.get(m.item_code)?.description, uom: itemOf.get(m.item_code)?.uom })) as unknown as Row[]
+    case 'warehouses':
+      return s.warehouses as unknown as Row[]
+    case 'transfers':
+      return s.transfers.map(({ lines, ...t }) => ({ ...t, materials: lines.map((l) => l.item_code).join(', '), lines_count: lines.length }))
+    case 'transfer_lines':
+      return s.transfers.flatMap((t) =>
+        t.lines.map((l, i) => ({ ...l, id: `${t.no}-${i + 1}`, no: t.no, line: i + 1, description: itemOf.get(l.item_code)?.description })),
+      )
     case 'suppliers':
       return s.suppliers as unknown as Row[]
     case 'customers':
@@ -561,6 +647,7 @@ export const PLANNING_SOURCES = new Set([
   'items', 'v_stock', 'v_bom_lines', 'v_demand', 'planned_orders', 'production_orders', 'production_order_lines',
   'purchase_orders', 'purchase_order_lines', 'v_goods_receipts', 'purchase_returns', 'purchase_return_lines',
   'suppliers', 'customers', 'v_supplier_prices', 'item_groups', 'inspections', 'stock_movements',
+  'warehouses', 'transfers', 'transfer_lines',
 ])
 
 // Status actions on the planning documents (entity `actions`, called through lib/api send)
@@ -606,6 +693,7 @@ const ACTIONS: Record<string, Record<string, Action>> = {
     },
   },
   production_orders: {
+    transfer: { from: ['Released'], run: (r) => planning.transferFor(String(r.order_no)), note: 'See Transfers and Stock On Hand.' },
     complete: { from: ['Released'], run: (r) => planning.complete(String(r.order_no)), note: 'Material was issued and the made quantity added to Stock On Hand.' },
     close: { from: ['Completed'], run: (r) => planning.close(String(r.order_no)), note: '' },
   },
@@ -626,4 +714,31 @@ export function act(source: string, row: Row, action: string, values?: Record<st
 /** The input an action asks for before it runs (undefined: it runs at once). */
 export function actionForm(source: string, row: Row, action: string) {
   return ACTIONS[source]?.[action]?.form?.(row)
+}
+
+/** New transfer: one item, in standard pieces for raw material (whole sheets / bars), else in its unit. */
+function transferForm(s: State): CreateForm {
+  const itemOf = new Map(s.items.map((i) => [i.code, i]))
+  const inStock = [...new Set(s.stock.filter((x) => statusOf(x) === 'Available' && Number(x.on_hand) > 0).map((x) => x.item_code))]
+  const whs = s.warehouses.map((w) => ({ value: w.code, label: `${w.code} · ${w.name}` }))
+  return {
+    title: 'New transfer',
+    save: 'Move stock',
+    intro: 'Moves available stock between warehouses at once. Plates and tubes move as whole standard pieces.',
+    fields: [
+      { key: 'item_code', label: 'Item', type: 'select', options: inStock.map((c) => ({ value: c, label: `${c} · ${itemOf.get(c)?.description ?? ''}` })) },
+      { key: 'qty', label: 'Quantity', type: 'number', hint: 'Sheets / bars for raw material; otherwise in the item unit.' },
+      { key: 'from', label: 'From', type: 'select', options: whs, value: warehouseFor(s.warehouses, 'Receiving') },
+      { key: 'to', label: 'To', type: 'select', options: whs, value: warehouseFor(s.warehouses, 'Production') },
+    ],
+    create: (v) => {
+      const item = itemOf.get(v.item_code)
+      if (!item) throw new Error('Choose an item')
+      const n = Number(v.qty)
+      const std = stdOf(item)
+      if (!(n > 0) || (std && !Number.isInteger(n))) throw new Error(std ? 'Quantity must be a whole number of pieces' : 'Quantity must be more than 0')
+      return planning.transfer(v.from, v.to, [{ item_code: item.code, qty: std ? clean(n * std) : n, uom: item.uom, ...(std ? { pieces: n } : {}) }])
+    },
+    done: (no) => `${no} posted: stock moved. See Stock On Hand.`,
+  }
 }

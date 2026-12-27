@@ -19,9 +19,10 @@ export interface Movement {
 
 export const statusOf = (s: StockLine): StockStatus => s.status ?? 'Available'
 
-/** On hand of an item in one status (default: what can be used). */
-export const onHandOf = (stock: StockLine[], code: string, status: StockStatus = 'Available') =>
-  clean(stock.filter((s) => s.item_code === code && statusOf(s) === status).reduce((n, s) => n + Number(s.on_hand), 0))
+/** On hand of an item in one status (default: what can be used), in all warehouses or one. */
+export const onHandOf = (stock: StockLine[], code: string, status: StockStatus = 'Available', warehouse?: string) =>
+  clean(stock.filter((s) => s.item_code === code && statusOf(s) === status && (!warehouse || s.warehouse === warehouse))
+    .reduce((n, s) => n + Number(s.on_hand), 0))
 
 interface Why { type: string; doc: string }
 
@@ -48,14 +49,14 @@ export function stockChange(start: StockLine[], date: string, firstId: number) {
         : stock.map((s, j) => (j === i ? { ...s, on_hand: clean(Number(s.on_hand) + qty) } : s))
       log({ item_code: code, warehouse: wh }, status, qty, why)
     },
-    /** Out of the item's lines of that status, in order. Throws when there is not enough. */
-    take(code: string, qty: number, status: StockStatus, why: Why) {
+    /** Out of the item's lines of that status (in one warehouse, or any), in order. Throws when there is not enough. */
+    take(code: string, qty: number, status: StockStatus, why: Why, warehouse?: string) {
       if (!(qty > 0)) return
-      const has = onHandOf(stock, code, status)
-      if (has < qty) throw new Error(`${code} needs ${qty} ${status.toLowerCase()}, has ${has}`)
+      const has = onHandOf(stock, code, status, warehouse)
+      if (has < qty) throw new Error(`${code} needs ${qty} ${status.toLowerCase()}${warehouse ? ` in ${warehouse}` : ''}, has ${has}`)
       let left = qty
       stock = stock.map((s) => {
-        if (s.item_code !== code || statusOf(s) !== status || left <= 0) return s
+        if (s.item_code !== code || statusOf(s) !== status || (warehouse && s.warehouse !== warehouse) || left <= 0) return s
         const n = Math.min(left, Number(s.on_hand))
         left = clean(left - n)
         if (n > 0) log(s, status, -n, why)

@@ -21,6 +21,7 @@ const TABLES: Record<string, unknown[]> = {
   ],
   suppliers: [{ code: 'S-1', name: 'Supplier One' }],
   customers: [{ code: 'C-1', name: 'Acme' }],
+  warehouses: [{ code: 'WH', name: 'Old store' }], // the seed adds Main Store (receiving), Shop Floor and FG Store
 }
 vi.mock('@/lib/db', () => ({ fetchRows: async (t: string) => TABLES[t] }))
 
@@ -55,9 +56,19 @@ describe('planning store', () => {
     const po = String(rows('purchase_orders')[0].order_no)
     expect(planning.receive(po)).toMatch(/^GR-\d\d-00001$/)
     expect([onHand('PL'), onHand('T')]).toEqual([1000000, 10000])
+    expect(planningState().stock.filter((x) => x.item_code === 'PL').map((x) => [x.warehouse, x.on_hand])).toEqual([['WH', 0], ['WH-MAIN', 1000000]])
     expect(() => planning.receive(po)).toThrow(/cannot be received/)
 
+    // Production takes material only from the shop floor: move it there first, as whole pieces
+    expect(() => planning.complete(mo)).toThrow(/Not enough available stock in Shop Floor.*Transfer material/)
+    const tr = planning.transferFor(mo)
+    expect(last('transfer_lines').no).toBe(tr)
+    expect(rows('transfer_lines').map((l) => [l.item_code, l.pieces, l.qty])).toEqual([['PL', 1, 1000000], ['T', 10, 10000]])
+    expect(() => planning.transferFor(mo)).toThrow(/Shop Floor already has what/)
+
     planning.complete(mo)
+    const at = (code: string, wh: string) => onHandOf(planningState().stock, code, 'Available', wh)
+    expect([at('PL', 'WH-SHOP'), at('FG-1', 'WH-FG')]).toEqual([800000, 10]) // leftover stays on the shop floor, FG to the FG store
     expect([onHand('PL'), onHand('T'), onHand('FG-1')]).toEqual([800000, 4000, 10]) // leftover stays in stock
     expect(rows('v_demand')).toMatchObject([{ status: 'Ready to ship' }])
     planning.close(mo)
@@ -79,7 +90,7 @@ describe('planning store', () => {
   it('flags uploads as out of date; stock shows standard pieces', () => {
     planning.importStock([{ item_code: 'PL', warehouse: 'WH', on_hand: 2500000 }])
     expect(planningState().stale).toBe('Stock uploaded')
-    expect(rows('v_stock').find((r) => r.item_code === 'PL')).toMatchObject({ std_pieces: 2.5 })
+    expect(rows('v_stock').find((r) => r.item_code === 'PL' && r.warehouse === 'WH')).toMatchObject({ std_pieces: 2.5 })
   })
 
   it('serves customers, suppliers, prices and item groups; demand carries the customer code', () => {

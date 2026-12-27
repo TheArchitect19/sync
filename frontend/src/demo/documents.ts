@@ -11,7 +11,6 @@ const DOCS: Record<string, { key: string; actions: Record<string, Rule> }> = {
   v_sales_orders: { key: 'no', actions: { close: { from: ['Shipped'], to: 'Closed' } } },
   v_purchase_requisitions: { key: 'no', actions: { approve: { from: ['Draft'], to: 'Approved' }, reject: { from: ['Draft'], to: 'Rejected' } } },
   v_shipments: { key: 'no', actions: { pick: { from: ['Planned'], to: 'Picked' }, ship: { from: ['Picked'], to: 'Shipped' } } },
-  transfers: { key: 'no', actions: { dispatch: { from: ['Draft'], to: 'In transit' }, receive: { from: ['In transit'], to: 'Received' } } },
 }
 
 let changed = new Map<string, string>() // `${source}|${key}` -> new status
