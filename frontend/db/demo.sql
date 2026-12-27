@@ -7,7 +7,7 @@ begin;
 
 drop view if exists v_demand, v_bom_lines, v_stock, v_supplier_prices, v_quotations, v_sales_orders,
   v_purchase_requisitions, v_purchase_orders, v_goods_receipts, v_shipments, v_doc_lines;
-drop table if exists company, tax_codes, payment_terms, doc_lines, transfers, shipments, goods_receipts, purchase_orders, purchase_requisitions,
+drop table if exists accounts, company, tax_codes, payment_terms, doc_lines, transfers, shipments, goods_receipts, purchase_orders, purchase_requisitions,
   sales_orders, quotations, supplier_prices, warehouses, demand, bom_lines, stock, customers, suppliers, items cascade;
 
 create table items (
@@ -67,6 +67,14 @@ create table payment_terms (
   code        text primary key, -- as used on customers / suppliers ('Net 30')
   description text,
   days        int not null
+);
+
+-- Step 8: chart of accounts. role = which postings go to the account (src/demo/ledger.ts)
+create table accounts (
+  code text primary key,
+  name text not null,
+  type text not null, -- Asset / Liability / Equity / Income / Expense
+  role text unique
 );
 
 create table customers (
@@ -225,6 +233,20 @@ insert into payment_terms (code, description, days) values
   ('Immediate', 'Due on the invoice date', 0), ('Net 30', '30 days from the invoice date', 30),
   ('Net 45', '45 days from the invoice date', 45), ('Net 60', '60 days from the invoice date', 60);
 
+insert into accounts (code, name, type, role) values
+  ('1100', 'Bank', 'Asset', 'bank'),
+  ('1200', 'Trade receivables', 'Asset', 'receivables'),
+  ('1410', 'Input CGST', 'Asset', 'cgst_input'),
+  ('1420', 'Input SGST', 'Asset', 'sgst_input'),
+  ('1430', 'Input IGST', 'Asset', 'igst_input'),
+  ('2100', 'Trade payables', 'Liability', 'payables'),
+  ('2210', 'Output CGST', 'Liability', 'cgst_output'),
+  ('2220', 'Output SGST', 'Liability', 'sgst_output'),
+  ('2230', 'Output IGST', 'Liability', 'igst_output'),
+  ('3000', 'Capital', 'Equity', null),
+  ('4000', 'Sales: fabricated structures', 'Income', 'sales'),
+  ('5000', 'Purchases: raw material', 'Expense', 'purchases');
+
 insert into customers (code, name, city, state, payment_terms) values
   ('C-1001', 'Apex Controls',       'Bengaluru', 'Karnataka',   'Net 30'),
   ('C-1002', 'Northline Systems',   'Pune',      'Maharashtra', 'Net 45'),
@@ -349,7 +371,7 @@ create view v_shipments with (security_invoker = true) as
 do $$
 declare t text;
 begin
-  foreach t in array array['company', 'tax_codes', 'payment_terms', 'items', 'stock', 'bom_lines', 'customers', 'suppliers', 'warehouses',
+  foreach t in array array['accounts', 'company', 'tax_codes', 'payment_terms', 'items', 'stock', 'bom_lines', 'customers', 'suppliers', 'warehouses',
     'supplier_prices', 'quotations', 'sales_orders', 'purchase_requisitions', 'purchase_orders', 'goods_receipts',
     'shipments', 'transfers', 'doc_lines']
   loop
@@ -364,9 +386,9 @@ begin
   end loop;
 end $$;
 
-revoke all on company, tax_codes, payment_terms, items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
+revoke all on accounts, company, tax_codes, payment_terms, items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
   purchase_requisitions, purchase_orders, goods_receipts, shipments, transfers, doc_lines from anon, authenticated;
-grant select on company, tax_codes, payment_terms, items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
+grant select on accounts, company, tax_codes, payment_terms, items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
   purchase_requisitions, purchase_orders, goods_receipts, shipments, transfers, doc_lines to anon, authenticated;
 
 commit;

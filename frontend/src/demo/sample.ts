@@ -4,6 +4,7 @@
 import type { Customer, Supplier } from './planning'
 import type { SupplierPrice } from './mrp'
 import type { Company, PaymentTerm, TaxCode } from './invoices'
+import type { Account } from './ledger'
 
 const fg = ['SR130', 'Beam']
 export const SAMPLE_BOM: unknown[][] = [
@@ -44,6 +45,21 @@ export const SAMPLE_TAX_CODES: TaxCode[] = [
 export const SAMPLE_TERMS: PaymentTerm[] = [
   { code: 'Immediate', description: 'Due on the invoice date', days: 0 }, { code: 'Net 30', description: '30 days from the invoice date', days: 30 },
   { code: 'Net 45', description: '45 days from the invoice date', days: 45 }, { code: 'Net 60', description: '60 days from the invoice date', days: 60 },
+]
+/** Chart of accounts (same as db/demo.sql). */
+export const SAMPLE_ACCOUNTS: Account[] = [
+  { code: '1100', name: 'Bank', type: 'Asset', role: 'bank' },
+  { code: '1200', name: 'Trade receivables', type: 'Asset', role: 'receivables' },
+  { code: '1410', name: 'Input CGST', type: 'Asset', role: 'cgst_input' },
+  { code: '1420', name: 'Input SGST', type: 'Asset', role: 'sgst_input' },
+  { code: '1430', name: 'Input IGST', type: 'Asset', role: 'igst_input' },
+  { code: '2100', name: 'Trade payables', type: 'Liability', role: 'payables' },
+  { code: '2210', name: 'Output CGST', type: 'Liability', role: 'cgst_output' },
+  { code: '2220', name: 'Output SGST', type: 'Liability', role: 'sgst_output' },
+  { code: '2230', name: 'Output IGST', type: 'Liability', role: 'igst_output' },
+  { code: '3000', name: 'Capital', type: 'Equity' },
+  { code: '4000', name: 'Sales: fabricated structures', type: 'Income', role: 'sales' },
+  { code: '5000', name: 'Purchases: raw material', type: 'Expense', role: 'purchases' },
 ]
 export const SAMPLE_ITEM_TAX: Record<string, { hsn: string; tax_code: string }> = {
   SR130: { hsn: '7308', tax_code: 'GST18' }, 'TSR200x100x4.0': { hsn: '7306', tax_code: 'GST18' },

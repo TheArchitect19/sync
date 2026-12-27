@@ -4,11 +4,12 @@ import { byLength, footprint, netPerFg, pieceMeasure, runMrp, stdMeasure, wholeP
 import { clean } from './nesting'
 import { FORMATS, checkBom, checkDemand, sheetRows, type BomRecord } from './import'
 import { printPurchaseOrder } from './po-document'
-import { SAMPLE_BOM, SAMPLE_COMPANY, SAMPLE_CUSTOMERS, SAMPLE_DEMAND, SAMPLE_ITEM_TAX, SAMPLE_PRICES, SAMPLE_SUPPLIERS, SAMPLE_TAX_CODES, SAMPLE_TERMS, SAMPLE_WEIGHTS } from './sample'
+import { SAMPLE_ACCOUNTS, SAMPLE_BOM, SAMPLE_COMPANY, SAMPLE_CUSTOMERS, SAMPLE_DEMAND, SAMPLE_ITEM_TAX, SAMPLE_PRICES, SAMPLE_SUPPLIERS, SAMPLE_TAX_CODES, SAMPLE_TERMS, SAMPLE_WEIGHTS } from './sample'
 import { groupRows } from './item-groups'
 import { onHandOf, statusOf, stockChange, type Movement, type StockStatus } from './stock'
 import { SEED_WAREHOUSES, mergeWarehouses, warehouseFor, type Warehouse } from './warehouses'
 import { costQuote, total, type Costing, type Rates } from './costing'
+import { ageing, journal, settled, trialBalance, type Account, type Settlement } from './ledger'
 import { dueOf, invoiceLine, invoiceTotals, matchNote, supplyOf, type Company, type Invoice, type PaymentTerm, type TaxCode } from './invoices'
 
 // The MRP demo's in-browser "backend": inputs load from the demo database once; uploads, MRP runs, releases,
@@ -95,6 +96,8 @@ interface State {
   quotations: Quotation[]
   salesOrders: SalesOrder[]
   invoices: Invoice[] // sales and purchase invoices posted here
+  settlements: Settlement[] // receipts and payments against invoices
+  accounts: Account[]
   company?: Company
   taxCodes: TaxCode[]
   terms: PaymentTerm[]
@@ -113,7 +116,7 @@ interface State {
   log: { at: string; text: string }[]
 }
 
-const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], quotations: [], salesOrders: [], invoices: [], taxCodes: [], terms: [], orders: [], receipts: [], inspections: [], movements: [], transfers: [], warehouses: [], returns: [], prices: [], suppliers: [], customers: [], runs: [], stale: null, log: [] }
+const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], quotations: [], salesOrders: [], invoices: [], settlements: [], accounts: [], taxCodes: [], terms: [], orders: [], receipts: [], inspections: [], movements: [], transfers: [], warehouses: [], returns: [], prices: [], suppliers: [], customers: [], runs: [], stale: null, log: [] }
 let state: State = EMPTY
 const seq = { planned: 0, MO: 0, PO: 0, GR: 0, IN: 0, RT: 0, TR: 0, run: 0 }
 const listeners = new Set<() => void>()
@@ -151,8 +154,9 @@ export function loadPlanning() {
     fetchRows<Company>('company', 'name'),
     fetchRows<TaxCode>('tax_codes', 'code'),
     fetchRows<PaymentTerm>('payment_terms', 'days'),
+    fetchRows<Account>('accounts', 'code'),
   ]).then(
-    ([items, bom, stock, prices, suppliers, customers, warehouses, quotes, orders, docLines, [company], taxCodes, terms]) => {
+    ([items, bom, stock, prices, suppliers, customers, warehouses, quotes, orders, docLines, [company], taxCodes, terms, accounts]) => {
       const linesOf = (no: string) => docLines.filter((l) => l.doc_no === no)
         .map((l) => ({ item_code: String(l.item_code), qty: Number(l.qty), price: l.price == null ? undefined : Number(l.price) }))
       // A quotation's costing is worked out once, as at loading (what it cost when it was quoted)
@@ -164,7 +168,7 @@ export function loadPlanning() {
       set(
         {
           status: 'ready', items, bom, stock, prices, suppliers, customers, warehouses: mergeWarehouses(warehouses), quotations, salesOrders,
-          demand: demandOf(salesOrders), company, taxCodes, terms,
+          demand: demandOf(salesOrders), company, taxCodes, terms, accounts,
         },
         `Loaded ${items.length} items, ${bom.length} BOM lines, ${quotations.length} quotations and ${salesOrders.length} sales orders`,
       )
@@ -513,6 +517,7 @@ export const planning = {
     if (!state.warehouses.length) set({ warehouses: SEED_WAREHOUSES })
     if (!state.company) set({ company: SAMPLE_COMPANY })
     if (!state.taxCodes.length) set({ taxCodes: SAMPLE_TAX_CODES, terms: SAMPLE_TERMS })
+    if (!state.accounts.length) set({ accounts: SAMPLE_ACCOUNTS })
     // Weights, HSN and GST tax codes are not in the BOM file: test values (as in db/demo.sql) for costing and invoices
     const tax = (code: string) => SAMPLE_ITEM_TAX[code] ?? {}
     set({ items: state.items.map((i) => ({ ...i, std_weight_kg: i.std_weight_kg ?? SAMPLE_WEIGHTS[i.code], hsn: i.hsn ?? tax(i.code).hsn, tax_code: i.tax_code ?? tax(i.code).tax_code })) }, 'Sample data loaded: SR130 Beam BOM (7 parts) and demand DEM-001 for 500')
@@ -644,6 +649,28 @@ export const planning = {
     }
     set({ invoices: [...state.invoices, inv] }, `${inv.no}: supplier invoice ${inv.supplier_invoice_no} for ${poNo}${inv.status === 'Blocked' ? ', blocked: does not match' : ', matched'}`)
     return inv.no
+  },
+
+  /**
+   * Receipt from the customer (sales invoice) or payment to the supplier (purchase invoice), at most what is still
+   * open; a blocked purchase invoice cannot be paid. Returns the receipt / payment number.
+   */
+  settle(invoiceNo: string, v: Record<string, string> = {}) {
+    const x = state.invoices.find((i) => i.no === invoiceNo)
+    if (!x) throw new Error(`Invoice ${invoiceNo} was not found`)
+    if (x.status === 'Blocked') throw new Error(`${invoiceNo} is blocked: release it before paying`)
+    const { outstanding } = settled(x, state.settlements)
+    const amount = given(v.amount) ?? outstanding
+    if (!(amount > 0) || amount > outstanding) throw new Error(`Amount must be more than 0 and at most ${outstanding}`)
+    const date = v.date || today()
+    if (date < x.date) throw new Error(`The date cannot be before the invoice date (${x.date})`)
+    const kind = x.kind === 'Sales' ? 'Receipt' : 'Payment'
+    const s: Settlement = {
+      no: nextNo(kind === 'Receipt' ? 'RC' : 'PY', state.settlements.map((y) => y.no)), kind, invoice_no: x.no, party_code: x.party_code,
+      party_name: x.party_name, date, amount, reference: v.reference || undefined,
+    }
+    set({ settlements: [...state.settlements, s] }, `${s.no}: ${amount} ${kind === 'Receipt' ? 'received from' : 'paid to'} ${x.party_name} against ${x.no}`)
+    return s.no
   },
 
   /** Blocked purchase invoice -> Open: the difference is accepted. */
@@ -840,14 +867,68 @@ export function planningRows(s: State, source: string): Row[] | undefined {
       }))
     case 'sales_invoices':
     case 'purchase_invoices':
-      return s.invoices.filter((x) => x.kind === (source === 'sales_invoices' ? 'Sales' : 'Purchase')).map(({ lines, ...x }) => ({
-        ...x, ...invoiceTotals(lines), items: lines.map((l) => l.item_code).join(', '), match: lines.map((l) => l.note).filter(Boolean).join('; ') || undefined,
-      }))
+      return s.invoices.filter((x) => x.kind === (source === 'sales_invoices' ? 'Sales' : 'Purchase')).map((x) => {
+        const { paid, outstanding } = settled(x, s.settlements)
+        return {
+          ...x, lines: undefined, ...invoiceTotals(x.lines), items: x.lines.map((l) => l.item_code).join(', '), paid, outstanding,
+          match: x.lines.map((l) => l.note).filter(Boolean).join('; ') || undefined,
+          status: x.status === 'Blocked' ? 'Blocked' : outstanding <= 0 ? 'Paid' : paid > 0 ? 'Part paid' : 'Open',
+        }
+      })
     case 'sales_invoice_lines':
     case 'purchase_invoice_lines':
       return s.invoices.filter((x) => x.kind === (source === 'sales_invoice_lines' ? 'Sales' : 'Purchase')).flatMap((x) =>
         x.lines.map((l, i) => ({ ...l, id: `${x.no}-${i + 1}`, invoice_no: x.no, line: i + 1, description: itemOf.get(l.item_code)?.description })),
       )
+    case 'receipts':
+    case 'payments':
+      return s.settlements.filter((x) => x.kind === (source === 'receipts' ? 'Receipt' : 'Payment')) as unknown as Row[]
+    case 'journal_entries':
+      return journal(s.invoices, s.settlements, s.accounts).map(({ lines, ...e }) => ({
+        ...e, debit: total(lines.map((l) => l.debit)), credit: total(lines.map((l) => l.credit)), lines_count: lines.length,
+      }))
+    case 'journal_lines': {
+      const name = new Map(s.accounts.map((a) => [a.code, a.name]))
+      return journal(s.invoices, s.settlements, s.accounts).flatMap((e) =>
+        e.lines.map((l, i) => ({ ...l, id: `${e.no}-${i + 1}`, entry_no: e.no, line: i + 1, date: e.date, doc_no: e.doc_no, party_name: e.party_name, account_name: name.get(l.account) })),
+      )
+    }
+    case 'trial_balance':
+      return trialBalance(journal(s.invoices, s.settlements, s.accounts), s.accounts)
+    case 'accounts': {
+      const tb = trialBalance(journal(s.invoices, s.settlements, s.accounts), s.accounts)
+      return s.accounts.map((a) => {
+        const r = tb.find((t) => t.code === a.code)
+        return { ...a, balance: r ? r.balance_dr - r.balance_cr : 0 } // + debit, − credit
+      })
+    }
+    case 'customer_ledger':
+    case 'supplier_ledger': {
+      const kind = source === 'customer_ledger' ? 'Sales' : 'Purchase'
+      const parties = source === 'customer_ledger' ? s.customers : s.suppliers
+      return parties.map((p) => {
+        const mine = s.invoices.filter((x) => x.kind === kind && x.party_code === p.code)
+        const sums = mine.map((x) => settled(x, s.settlements))
+        return {
+          party_code: p.code, party_name: p.name, state: p.state, payment_terms: p.payment_terms, invoices: mine.length,
+          invoiced: total(mine.flatMap((x) => x.lines.map((l) => l.total))), settled: total(sums.map((x) => x.paid)),
+          balance: total(sums.map((x) => x.outstanding)), ...ageing(mine, s.settlements, today()),
+        }
+      })
+    }
+    case 'ledger_entries': {
+      // Per party, oldest first: invoices and receipts / payments with the running balance (what the party owes / is owed)
+      const docs = [
+        ...s.invoices.map((x) => ({ party_code: x.party_code, party_name: x.party_name, date: x.date, doc_type: `${x.kind} invoice`, doc_no: x.no, amount: total(x.lines.map((l) => l.total))!, due_date: x.due_date })),
+        ...s.settlements.map((x) => ({ party_code: x.party_code, party_name: x.party_name, date: x.date, doc_type: x.kind, doc_no: x.no, amount: -x.amount, due_date: undefined })),
+      ].sort((a, b) => a.date.localeCompare(b.date) || a.doc_no.localeCompare(b.doc_no))
+      const run = new Map<string, number>()
+      return docs.map((d) => {
+        const balance = clean((run.get(d.party_code ?? '') ?? 0) + d.amount)
+        run.set(d.party_code ?? '', balance)
+        return { ...d, id: d.doc_no, invoice: d.amount > 0 ? d.amount : undefined, settled: d.amount < 0 ? -d.amount : undefined, balance }
+      })
+    }
     case 'tax_codes':
       return s.taxCodes as unknown as Row[]
     case 'payment_terms':
@@ -969,6 +1050,7 @@ export const PLANNING_SOURCES = new Set([
   'suppliers', 'customers', 'v_supplier_prices', 'item_groups', 'inspections', 'stock_movements',
   'warehouses', 'transfers', 'transfer_lines', 'v_quotations', 'quotation_lines', 'v_sales_orders', 'sales_order_lines',
   'sales_invoices', 'sales_invoice_lines', 'purchase_invoices', 'purchase_invoice_lines', 'tax_codes', 'payment_terms',
+  'receipts', 'payments', 'journal_entries', 'journal_lines', 'trial_balance', 'accounts', 'customer_ledger', 'supplier_ledger', 'ledger_entries',
 ])
 
 // Status actions on the planning documents (entity `actions`, called through lib/api send)
@@ -1018,6 +1100,10 @@ const ACTIONS: Record<string, Record<string, Action>> = {
   },
   purchase_invoices: {
     release: { from: ['Blocked'], run: (r) => planning.releaseInvoice(String(r.no)), note: 'The difference is accepted; the invoice can be paid.' },
+    pay: settleAction('Payment'),
+  },
+  sales_invoices: {
+    receive: settleAction('Receipt'),
   },
   purchase_orders: {
     receive: {
@@ -1079,6 +1165,25 @@ const ACTIONS: Record<string, Record<string, Action>> = {
     complete: { from: ['Released'], run: (r) => planning.complete(String(r.order_no)), note: 'Material was issued and the made quantity added to Stock On Hand.' },
     close: { from: ['Completed'], run: (r) => planning.close(String(r.order_no)), note: '' },
   },
+}
+
+/** Record a receipt (sales invoice) or payment (purchase invoice); the amount defaults to what is still open. */
+function settleAction(kind: Settlement['kind']): Action {
+  return {
+    from: ['Open', 'Part paid'],
+    run: (r, v) => planning.settle(String(r.no), v),
+    note: `See ${kind === 'Receipt' ? 'Receipts and the Customer Ledger' : 'Payments and the Supplier Ledger'}; the journal entry posts itself.`,
+    form: (r) => ({
+      title: `${kind} for ${String(r.no)}`,
+      save: kind === 'Receipt' ? 'Record receipt' : 'Record payment',
+      intro: `${String(r.party_name)}: ${String(r.outstanding)} still open. Bank ${kind === 'Receipt' ? 'debit, receivables credit' : 'credit, payables debit'}.`,
+      fields: [
+        { key: 'date', label: 'Date', type: 'date', value: today() },
+        { key: 'amount', label: 'Amount', type: 'number', value: String(r.outstanding) },
+        { key: 'reference', label: 'Bank reference', type: 'text' },
+      ],
+    }),
+  }
 }
 
 export const canAct = (source: string, row: Row, action: string) => !!ACTIONS[source]?.[action]?.from.includes(String(row.status))

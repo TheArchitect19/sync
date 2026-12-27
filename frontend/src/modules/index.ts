@@ -39,9 +39,9 @@ export const MODULES: ModuleDef[] = [
     Setup: [['GST Tax Codes', list('tax_code', 7)], ['Payment Terms', list('payment_term', 7)]],
   }),
   defineModule('fin', 'Finance', Landmark, 8, {
-    'General Ledger': ['Chart of Accounts', 'Journal Entries', 'Trial Balance'],
-    Payables: ['Supplier Ledger', 'Payments'],
-    Receivables: ['Customer Ledger', 'Receipts'],
+    'General Ledger': [['Chart of Accounts', list('account', 8)], ['Journal Entries', list('journal_entry', 8)], ['Trial Balance', list('trial_balance', 8)]],
+    Payables: [['Supplier Ledger', list('supplier_ledger', 8)], ['Payments', list('payment', 8)]],
+    Receivables: [['Customer Ledger', list('customer_ledger', 8)], ['Receipts', list('receipt', 8)]],
   }),
   defineModule('admin', 'Administration', ShieldCheck, 9, {
     Approvals: ['Approval Rules', 'Approval Requests'],

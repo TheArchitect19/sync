@@ -27,6 +27,12 @@ const TABLES: Record<string, unknown[]> = {
   company: [{ name: 'Demo Co', state: 'Karnataka' }],
   tax_codes: [{ code: 'GST18', description: 'GST 18%', rate: 18 }],
   payment_terms: [{ code: 'Net 30', days: 30 }, { code: 'Net 45', days: 45 }],
+  accounts: [
+    ['1100', 'Bank', 'Asset', 'bank'], ['1200', 'Trade receivables', 'Asset', 'receivables'], ['1410', 'Input CGST', 'Asset', 'cgst_input'],
+    ['1420', 'Input SGST', 'Asset', 'sgst_input'], ['1430', 'Input IGST', 'Asset', 'igst_input'], ['2100', 'Trade payables', 'Liability', 'payables'],
+    ['2210', 'Output CGST', 'Liability', 'cgst_output'], ['2220', 'Output SGST', 'Liability', 'sgst_output'], ['2230', 'Output IGST', 'Liability', 'igst_output'],
+    ['4000', 'Sales', 'Income', 'sales'], ['5000', 'Purchases', 'Expense', 'purchases'],
+  ].map(([code, name, type, role]) => ({ code, name, type, role })),
   warehouses: [{ code: 'WH', name: 'Old store' }], // the seed adds Main Store (receiving), Shop Floor and FG Store
 }
 vi.mock('@/lib/db', () => ({ fetchRows: async (t: string) => TABLES[t] }))
@@ -224,5 +230,30 @@ describe('planning store', () => {
     expect(rows('purchase_invoices').find((x) => x.no === blocked)).toMatchObject({ status: 'Blocked', match: 'invoiced 10, accepted 7', taxable: 200 })
     planning.releaseInvoice(blocked)
     expect(rows('purchase_invoices').find((x) => x.no === blocked)).toMatchObject({ status: 'Open' })
+  })
+
+  it('receipts and payments settle invoices, post journal entries; ledgers age the balance; the trial balance balances', async () => {
+    const { act } = await import('./planning')
+    const si = last('sales_invoices') // 1,007.72 to Acme (Karnataka)
+    expect(() => act('sales_invoices', si, 'receive', { amount: '2000' })).toThrow('at most 1007.72')
+    expect(act('sales_invoices', si, 'receive', { amount: '500', date: '2027-02-01', reference: 'NEFT 1' }).status).toBe('Part paid')
+    expect(act('sales_invoices', last('sales_invoices'), 'receive', { date: '2027-02-10' }).status).toBe('Paid') // the rest
+    expect(rows('receipts').map((r) => [r.invoice_no, r.amount])).toEqual([[si.no, 500], [si.no, 507.72]])
+
+    const [ok, released] = rows('purchase_invoices') // 295 and 236 (released after blocking)
+    expect(() => act('purchase_invoices', ok, 'pay', { date: '2027-01-01' })).toThrow('before the invoice date')
+    expect(act('purchase_invoices', ok, 'pay', { date: '2027-01-20' }).status).toBe('Paid')
+
+    expect(rows('customer_ledger').find((r) => r.party_code === 'C-1')).toMatchObject({ invoiced: 1007.72, settled: 1007.72, balance: 0 })
+    expect(rows('supplier_ledger').find((r) => r.party_code === 'S-1')).toMatchObject({ invoices: 2, invoiced: 531, settled: 295, balance: 236 })
+    expect(rows('ledger_entries').filter((e) => e.party_code === 'S-1').map((e) => e.balance)).toEqual([236, 531, 236]) // PI 2 (today), PI 1 (10-Jan), payment (20-Jan)
+    expect(released).toMatchObject({ status: 'Open', outstanding: 236 })
+
+    expect(rows('journal_entries')).toHaveLength(6) // 3 invoices, 2 receipts, 1 payment
+    const tb = rows('trial_balance')
+    expect(tb.find((r) => r.code === '1100')).toMatchObject({ balance_dr: 712.72 }) // bank: 1,007.72 in, 295 out
+    expect(tb.find((r) => r.code === '2100')).toMatchObject({ balance_cr: 236 })
+    expect(tb[tb.length - 1]).toMatchObject({ code: 'Total', status: 'Balanced' })
+    expect(rows('accounts').find((a) => a.code === '4000')).toMatchObject({ balance: -854 })
   })
 })
