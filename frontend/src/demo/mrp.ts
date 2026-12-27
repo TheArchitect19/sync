@@ -1,5 +1,6 @@
 // MRP engine for the demo (root CLAUDE.md §6.4). Pure: no state, no UI. Sizes in mm.
-// Demand -> production orders level by level (sub-assemblies first) -> raw material totals -> purchases.
+// Demand -> assembly orders level by level (sub-assemblies first), each with one cutting order per raw material
+// -> raw material totals -> purchases.
 import { clean, nestLengths, plateLayouts, type Pattern, type PlatePart, type SheetLayout } from './nesting'
 
 export interface Item {
@@ -52,6 +53,7 @@ export interface BuyPiece { thickness: number | null; width: number | null; leng
 export interface PlannedOrder {
   id: string
   kind: 'Production' | 'Purchase'
+  operation?: 'Assembly' | 'Cutting' // production: assembly of one BOM level, or cutting one raw material's parts for it
   item_code: string
   description: string
   uom: string
@@ -62,11 +64,12 @@ export interface PlannedOrder {
   qty: number // net = gross - from_stock
   start_date: string // order / start by
   due_date: string // needed by
-  peg: string // demand id, parent planned order id, or (purchase) the production orders it serves
+  peg: string // demand id, parent planned order id (cutting: its assembly), or (purchase) the cutting orders it serves
   exception: string
   status: 'Planned' | 'Released' | 'Received' | 'Completed' | 'Closed' // Received: purchase; Completed / Closed: production
   order_no?: string
-  lines?: OrderLine[] // production
+  lines?: OrderLine[] // assembly: parts (pieces) and sub-assemblies; cutting: the parts cut from its material
+  std_count?: number // cutting: whole standard sheets / bars its parts are cut from (layout / nesting)
   buy?: BuyPiece[] // purchase: what goes to the supplier
   patterns?: Pattern[] // purchase by length: how the new bars are cut
   offcut?: number // purchase by length: mm left in the new bars (goes to stock)
@@ -83,7 +86,7 @@ export interface MrpInput {
   stock: StockLine[]
   demand: Demand[]
   prices: SupplierPrice[] // cheapest first
-  released: PlannedOrder[] // released, not yet received / completed: count as supply
+  released: PlannedOrder[] // released, not yet received / completed: count as supply (and what they use as demand)
   today: string
   firstId: number
 }
@@ -142,12 +145,18 @@ export function runMrp({ items, bom, stock, demand, prices, released, today, fir
   const available = new Map<string, number>()
   const add = (code: string, qty: number) => available.set(code, clean((available.get(code) ?? 0) + qty))
   const take = (code: string, wanted: number) => {
-    const n = Math.min(available.get(code) ?? 0, wanted)
+    const n = Math.max(0, Math.min(available.get(code) ?? 0, wanted))
     add(code, -n)
     return n
   }
   stock.forEach((s) => add(s.item_code, Number(s.on_hand)))
-  released.forEach((o) => (o.kind === 'Production' ? add(o.item_code, o.qty) : (o.buy ?? []).forEach((p) => add(o.item_code, pieceMeasure(p)))))
+  // Released orders: a purchase supplies material; cutting supplies parts and uses material; assembly supplies its
+  // item and uses parts and sub-assemblies
+  for (const o of released) {
+    if (o.kind === 'Purchase') (o.buy ?? []).forEach((p) => add(o.item_code, pieceMeasure(p)))
+    else if (o.operation === 'Cutting') (o.lines ?? []).forEach((l) => (add(l.part, clean(l.pieces - l.from_stock)), add(l.material, -l.actual)))
+    else (add(o.item_code, o.qty), (o.lines ?? []).forEach((l) => add(l.part, -l.pieces)))
+  }
 
   const orders: PlannedOrder[] = []
   let seq = firstId
@@ -161,12 +170,14 @@ export function runMrp({ items, bom, stock, demand, prices, released, today, fir
     const qty = clean(gross - fromStock)
     if (qty <= 0) return
     const start = addDays(due, -item.lead_time_days)
+    const exception = start < today ? 'Start date is before today' : ''
     const order: PlannedOrder = {
-      id: nextId(), kind: 'Production', item_code: code, description: item.description, uom: item.uom, level,
+      id: nextId(), kind: 'Production', operation: 'Assembly', item_code: code, description: item.description, uom: item.uom, level,
       lead_time_days: item.lead_time_days, gross, from_stock: fromStock, qty, start_date: start, due_date: due, peg,
-      exception: start < today ? 'Start date is before today' : '', status: 'Planned', lines: [],
+      exception, status: 'Planned', lines: [],
     }
     orders.push(order)
+    const cuts = new Map<string, PlannedOrder>() // one cutting order per raw material, due when the assembly starts
 
     for (const l of bom.filter((b) => b.parent_code === code)) {
       const pieces = clean(qty * Number(l.qty_per))
@@ -185,16 +196,31 @@ export function runMrp({ items, bom, stock, demand, prices, released, today, fir
       const fromParts = take(l.component_code, pieces) // parts already cut
       const toCut = clean(pieces - fromParts)
       const actual = clean(toCut * footprint(l))
-      order.lines!.push({ ...base, from_stock: fromParts, net_per_fg: netPerFg(l), actual, uom: byLength(l) ? 'mm' : 'mm²' })
+      order.lines!.push({ ...base, from_stock: fromParts, net_per_fg: Number(l.qty_per), actual: pieces, uom: part?.uom ?? 'EA' })
       if (toCut <= 0) continue
+      let cut = cuts.get(l.material)
+      if (!cut) {
+        cut = {
+          id: nextId(), kind: 'Production', operation: 'Cutting', item_code: l.material, description: `Cut parts for ${code} ${item.description}`,
+          uom: 'pcs', level, lead_time_days: 0, gross: 0, from_stock: 0, qty: 0, start_date: start, due_date: start, peg: order.id,
+          exception, status: 'Planned', lines: [],
+        }
+        cuts.set(l.material, cut)
+      }
+      cut.lines!.push({ ...base, from_stock: fromParts, net_per_fg: netPerFg(l), actual, uom: byLength(l) ? 'mm' : 'mm²' })
+      cut.gross = clean(cut.gross + pieces)
+      cut.from_stock = clean(cut.from_stock + fromParts)
+      cut.qty = clean(cut.qty + toCut)
       const need = needs.get(l.material) ?? { gross: 0, pieces: [], parts: [], due: start, pegs: [], length: byLength(l), thickness: l.thickness ?? null }
       need.gross = clean(need.gross + actual)
       if (need.length) for (let i = 0; i < toCut; i++) need.pieces.push(footprint(l))
       else addPart(need.parts, l, toCut)
       if (start < need.due) need.due = start
-      if (!need.pegs.includes(order.id)) need.pegs.push(order.id)
+      if (!need.pegs.includes(cut.id)) need.pegs.push(cut.id)
       needs.set(l.material, need)
     }
+    cuts.forEach((c) => (c.std_count = wholePieces(c.lines!, itemOf.get(c.item_code) ?? {})))
+    orders.splice(orders.indexOf(order), 0, ...cuts.values()) // cut before assembling
   }
 
   ;[...demand].sort((a, b) => a.due_date.localeCompare(b.due_date)).forEach((d) => plan(d.item_code, Number(d.qty), d.due_date, d.id, 0))
@@ -206,7 +232,7 @@ export function runMrp({ items, bom, stock, demand, prices, released, today, fir
     const lead = price?.lead_time_days ?? m.lead_time_days
     const start = addDays(need.due, -lead)
     const thickness = m.std_thickness ?? need.thickness
-    const onHand = available.get(code) ?? 0
+    const onHand = Math.max(0, available.get(code) ?? 0)
     const std = stdMeasure(m, need.length)
     let order: Pick<PlannedOrder, 'gross' | 'from_stock' | 'qty' | 'buy' | 'patterns' | 'offcut' | 'layouts' | 'sheets'>
 
@@ -240,7 +266,7 @@ export function runMrp({ items, bom, stock, demand, prices, released, today, fir
     })
   }
 
-  // Deepest level first (sub-assemblies are made before what uses them), then the purchases
+  // Deepest level first (sub-assemblies are made before what uses them; cutting before its assembly), then the purchases
   const production = [...orders].sort((a, b) => b.level - a.level)
   return [...production, ...purchases.map((p) => ({ ...p, id: nextId() }))]
 }

@@ -35,13 +35,19 @@ describe('planning store', () => {
   it('runs MRP, releases one purchase order per supplier with its lines and amounts', async () => {
     await loadPlanning()
     const run = planning.runMrp()
-    expect(run).toMatchObject({ id: 'RUN-001', production: 1, purchase: 2, exceptions: 0 })
+    expect(run).toMatchObject({ id: 'RUN-001', production: 3, purchase: 2, exceptions: 0 }) // cut PL, cut T, assemble FG-1
 
     const planned = planningState().orders
-    expect(planned.find((o) => o.item_code === 'PL')!.buy).toEqual([{ thickness: 10, width: 1000, length: 1000, count: 1 }])
-    expect(planned.find((o) => o.item_code === 'T')!.buy!.map((b) => [b.count, b.length])).toEqual([[10, 1000]])
+    const buy = (code: string) => planned.find((o) => o.kind === 'Purchase' && o.item_code === code)!
+    expect(buy('PL').buy).toEqual([{ thickness: 10, width: 1000, length: 1000, count: 1 }])
+    expect(buy('T').buy!.map((b) => [b.count, b.length])).toEqual([[10, 1000]])
 
-    expect(planning.release(planned.map((o) => o.id))).toEqual({ Production: 1, Purchase: 1 })
+    const assembly = planned.find((o) => o.operation === 'Assembly')!
+    expect(planning.release([assembly.id, ...planned.filter((o) => o.kind === 'Purchase').map((o) => o.id)])).toEqual({ Production: 3, Purchase: 1 }) // cutting goes with its assembly
+    const mo = planningState().orders.find((o) => o.id === assembly.id)!.order_no
+    expect(rows('production_orders').map((o) => [o.operation, o.item_code, o.qty, o.std_count, o.std_uom, o.for_order])).toEqual([
+      ['Cutting', 'PL', 20, 1, 'sheets', mo], ['Cutting', 'T', 10, 10, 'bars', mo], ['Assembly', 'FG-1', 10, undefined, undefined, undefined],
+    ])
     const [po] = rows('purchase_orders')
     expect(po).toMatchObject({ order_no: expect.stringMatching(/^PO-\d\d-00001$/), supplier_code: 'S-1', materials: 'PL, T', lines_count: 2, amount: 250 })
     expect(rows('purchase_order_lines').map((l) => [l.item_code, l.size, l.count, l.measure, l.amount])).toEqual([
@@ -49,9 +55,9 @@ describe('planning store', () => {
     ])
   })
 
-  it('receives whole pieces, completes production, leftover stays in stock, demand ready to ship', () => {
-    const mo = String(rows('production_orders')[0].order_no)
-    expect(() => planning.complete(mo)).toThrow(/PL needs 200000, has 0/)
+  it('receives whole pieces, cuts, assembles, leftover stays in stock, demand ready to ship', () => {
+    const [cutPl, cutT, mo] = rows('production_orders').map((o) => String(o.order_no))
+    expect(() => planning.complete(cutPl)).toThrow(/PL needs 200000, has 0/)
 
     const po = String(rows('purchase_orders')[0].order_no)
     expect(planning.receive(po)).toMatch(/^GR-\d\d-00001$/)
@@ -60,19 +66,27 @@ describe('planning store', () => {
     expect(() => planning.receive(po)).toThrow(/cannot be received/)
 
     // Production takes material only from the shop floor: move it there first, as whole pieces
-    expect(() => planning.complete(mo)).toThrow(/Not enough available stock in Shop Floor.*Transfer material/)
-    const tr = planning.transferFor(mo)
+    expect(() => planning.complete(cutPl)).toThrow(/Not enough available stock in Shop Floor.*Transfer material/)
+    planning.transferFor(cutPl)
+    const tr = planning.transferFor(cutT)
     expect(last('transfer_lines').no).toBe(tr)
     expect(rows('transfer_lines').map((l) => [l.item_code, l.pieces, l.qty])).toEqual([['PL', 1, 1000000], ['T', 10, 10000]])
+    expect(() => planning.transferFor(cutPl)).toThrow(/Shop Floor already has what/)
+
+    // Assembly needs the cut parts: cut first
+    expect(() => planning.complete(mo)).toThrow(/p1 needs 20, has 0; t1 needs 10, has 0/)
+    planning.complete(cutPl)
+    planning.complete(cutT)
+    expect([onHandOf(planningState().stock, 'p1', 'Available', 'WH-SHOP'), onHandOf(planningState().stock, 't1', 'Available', 'WH-SHOP')]).toEqual([20, 10])
     expect(() => planning.transferFor(mo)).toThrow(/Shop Floor already has what/)
 
     planning.complete(mo)
     const at = (code: string, wh: string) => onHandOf(planningState().stock, code, 'Available', wh)
     expect([at('PL', 'WH-SHOP'), at('FG-1', 'WH-FG')]).toEqual([800000, 10]) // leftover stays on the shop floor, FG to the FG store
-    expect([onHand('PL'), onHand('T'), onHand('FG-1')]).toEqual([800000, 4000, 10]) // leftover stays in stock
+    expect([onHand('PL'), onHand('T'), onHand('FG-1'), onHand('p1'), onHand('t1')]).toEqual([800000, 4000, 10, 0, 0]) // leftover stays in stock
     expect(rows('v_demand')).toMatchObject([{ status: 'Ready to ship' }])
     planning.close(mo)
-    expect(rows('production_orders')).toMatchObject([{ order_no: mo, status: 'Closed' }])
+    expect(rows('production_orders').find((o) => o.order_no === mo)).toMatchObject({ status: 'Closed' })
   })
 
   it('returns the leftover to the supplier: return order, then send back takes it out of stock', () => {
@@ -104,7 +118,7 @@ describe('planning store', () => {
     planning.importDemand([{ id: 'D2', customer_name: 'Acme', item_code: 'FG-1', qty: 20, due_date: '2099-03-31' }])
     planning.runMrp() // 10 FG-1 in stock: make 10, plates from stock, tube: 10 pieces of 600 = 10 bars of 1000
     const planned = planningState().orders.filter((o) => o.status === 'Planned')
-    expect(planned.map((o) => [o.item_code, o.qty])).toEqual([['FG-1', 10], ['T', 6000]])
+    expect(planned.map((o) => [o.item_code, o.qty])).toEqual([['PL', 20], ['T', 10], ['FG-1', 10], ['T', 6000]])
     planning.release(planned.map((o) => o.id))
     const po = String(last('purchase_orders').order_no)
 
@@ -113,7 +127,8 @@ describe('planning store', () => {
     expect([onHandOf(stock, 'T', 'In inspection'), onHandOf(stock, 'T')]).toEqual([10000, 0])
     expect(last('v_goods_receipts')).toMatchObject({ no: grn, inspection: 'Required', status: 'In inspection' })
     expect(rows('inspections')).toMatchObject([{ grn_no: grn, item_code: 'T', pieces: 10, piece_qty: 1000, status: 'Pending', supplier_code: 'S-1' }])
-    expect(() => planning.complete(String(last('production_orders').order_no))).toThrow(/T needs 6000, has 0/)
+    const cutT = rows('production_orders').find((o) => o.operation === 'Cutting' && o.item_code === 'T' && o.status === 'Released')!
+    expect(() => planning.complete(String(cutT.order_no))).toThrow(/T needs 6000, has 0/)
 
     planning.runMrp()
     expect(planningState().orders.filter((o) => o.status === 'Planned')).toEqual([]) // in inspection counts as supply

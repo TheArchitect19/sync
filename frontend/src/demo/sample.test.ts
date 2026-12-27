@@ -14,8 +14,8 @@ describe('sample data', () => {
     expect(s.demand).toMatchObject([{ id: 'DEM-001', item_code: 'SR130', qty: 500 }])
 
     const run = planning.runMrp()
-    expect(run).toMatchObject({ production: 1, purchase: 4, exceptions: 0 })
-    const pl12 = planningState().orders.find((o) => o.item_code === 'pl12')!
+    expect(run).toMatchObject({ production: 5, purchase: 4, exceptions: 0 }) // 1 assembly + 4 cutting orders
+    const pl12 = planningState().orders.find((o) => o.kind === 'Purchase' && o.item_code === 'pl12')!
     expect(pl12).toMatchObject({ qty: 52267500, supplier_code: 'S-2001' })
     expect(pl12.buy!.map((b) => [b.count, b.length, b.width])).toEqual([[15, 3000, 1250]]) // 14.07 sheets by layout, no gap
   })
@@ -33,7 +33,7 @@ describe('sample data', () => {
     expect(add({})).toBe('DEM-002')
     expect(planningState().demand.map((d) => [d.id, d.qty, d.due_date])).toEqual([['DEM-001', 500, '2027-02-15'], ['DEM-002', 200, '2027-03-01']])
     expect(planningState().stale).toBe('Demand added')
-    expect(planning.runMrp().production).toBe(2) // one production order per demand line: DEM-001 and the new DEM-002
+    expect(planning.runMrp().production).toBe(10) // per demand line (DEM-001 and the new DEM-002): 1 assembly + 4 cutting
   })
 
   it('loading it again replaces the same BOM and demand (no duplicates)', () => {

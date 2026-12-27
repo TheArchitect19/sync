@@ -343,10 +343,14 @@ No number is hard-coded: standard sizes, cut allowance, stock, suppliers, prices
 stock, and the client sends it back to the supplier with a purchase return (step 10).
 
 1. Sort demand by due date. Per demand: production qty = demand − FG stock.
-2. **Production orders, one per BOM level.** A BOM row with a raw material (`Parts`) is a part cut from it;
-   a row without one is a sub-assembly that gets its own production order one level down, due when its parent
-   starts. Sub-assemblies are listed (and made) before their parent.
-3. **Production order lines** (client sheet *Planned Production Order*): per part, `pieces = qty × order qty`,
+2. **Assembly orders, one per BOM level, each with its cutting orders.** A BOM row with a raw material (`Parts`) is
+   a part cut from it; a row without one is a sub-assembly that gets its own assembly order one level down, due when
+   its parent starts. Sub-assemblies are listed (and made) before their parent. Per assembly order, **one cutting
+   order per raw material** holds that material's parts (pieces to cut, Actual, whole sheets / bars by the same
+   layout / nesting as purchases), due when the assembly starts (cutting lead time 0 days for now). Cutting orders are
+   listed before their assembly; releasing an assembly releases its cutting orders. The assembly's lines are its parts
+   and sub-assemblies in pieces.
+3. **Cutting order lines** (client sheet *Planned Production Order*): per part, `pieces = qty × order qty`,
    minus already-cut parts in stock; `landed per FG = (length + cut allowance) × qty × (width + cut allowance)`
    (no width for a tube); `net per FG = landed` (the BOM's Wastage column is read but not used); **Actual** = net per FG × pieces still to cut.
    *Estimate* and *Scrap* stay empty until processing is built.
@@ -359,12 +363,14 @@ stock, and the client sends it back to the supplier with a purchase return (step
    part sheets, and the total is **rounded up** to whole sheets. The leftover area goes to stock.
 6. **Tubes (by length): nesting.** The real pieces (length + cut allowance) are packed longest first into
    standard bars (stock bars first). Only whole bars are bought; the offcut is shown and goes to stock.
-7. **Purchases:** one planned purchase per material, needed when the first production order using it starts,
+7. **Purchases:** one planned purchase per material, needed when the first cutting order using it starts,
    ordered `supplier lead time` earlier from the cheapest supplier price. **Release** makes one purchase order
    per supplier (`PO-26-00001`), a line per standard size. Price is per standard piece. Weight shows once the item has a standard piece weight.
-8. Released orders count as supply on the next run; a re-run replaces only unreleased planned orders. Any
-   upload after a run sets **out-of-date**. Receiving a PO adds its mm² / mm to stock; completing a
-   production order issues cut parts and Actual material and adds the made item.
+8. Released orders count as supply on the next run (cutting: its parts; assembly: its item) and what they still use
+   as demand (cutting: its material; assembly: its parts), so new demand does not take their parts; a re-run replaces
+   only unreleased planned orders. Any upload after a run sets **out-of-date**. Receiving a PO adds its mm² / mm to
+   stock; completing a cutting order issues its Actual material and adds the cut parts (shop floor); completing an
+   assembly order issues its parts and sub-assemblies and adds the made item (a finished good to the FG Store).
    **Stock status** (`demo/stock.ts`): *Available*, *In inspection*, *Rejected*. A GRN with *Inspection required* puts
    the material In inspection and opens one inspection per material (counted in standard pieces); the result moves
    accepted pieces to Available and rejected ones to Rejected, with a purchase return (*Rejected in inspection*) to the
@@ -406,7 +412,7 @@ sizes for one material, a sub-assembly with no rows below it, loops. Import is b
   Test suppliers: S-2001 plates (lead 10), S-2002 tube (lead 7). Stock 0. Customer C-1001 Apex Controls.
   Warehouses: WH-MAIN Main Store (receiving), WH-SHOP Shop Floor (production), WH-FG FG Store (finished goods).
 - Demand: `DEM-001` Apex Controls, SR130 × 500, due 15-Feb-2027.
-- Expected MRP result: 1 production order (500) and 4 purchases: pl12 15 × 3000×1250 (14.07 needed: pl2938 72 /
+- Expected MRP result: 1 assembly order (500) + 4 cutting orders (tube 181 bars, pl12 15, pl10 1, pl8 14 sheets) and 4 purchases: pl12 15 × 3000×1250 (14.07 needed: pl2938 72 /
   pl2939 132 / pl2941 150 per sheet), pl8 14 (13.89: 72 per sheet), pl10 1 (0.99: 506 per sheet), tube 181 × 12000
   (offcut 17,500 mm). `mrp.test.ts` checks this. The client's own layout with a 3 mm gap gives 17 pl12 by the same method.
 - Customers, suppliers and every other name are invented. Never use real company data.
@@ -451,7 +457,7 @@ a start date in the past) · **Session** one screen opened in a tab.
 - Follow the **Karpathy guidelines** skill (`.claude/skills/karpathy-guidelines/SKILL.md`): think
   before coding and state assumptions, simplicity first, surgical changes, and verifiable success criteria.
 - Build **step by step** (§8). Show the result and wait for approval before the next step.
-  Current plan: step 1 done (lean menu), step 2 done (overview screens), step 3 done (GRN + inspection), step 4 done (transfers + shop floor, awaiting review). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
+  Current plan: step 1 done (lean menu), step 2 done (overview screens), step 3 done (GRN + inspection), step 4 done (transfers + shop floor), step 5 done (cutting + assembly orders, awaiting review). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
   panel and bulk release, Production / Purchase Orders, Data Import for BOM / demand / stock).
   Phase 2 extras done: record detail tabs (`?id=`, General + sub-grid tabs from entity `lines`, `Related ▾`),
   link cells between records, the BOM tree view (`features/mfg/bom.tsx`, `demo/bom.ts`), and the

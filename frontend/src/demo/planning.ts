@@ -147,15 +147,15 @@ const onHand = (code: string, status?: StockStatus, warehouse?: string) => onHan
 const whOf = (use: Warehouse['use'] & string) => warehouseFor(state.warehouses, use)
 const whName = (code?: string) => state.warehouses.find((w) => w.code === code)?.name ?? code ?? 'any warehouse'
 
-/** What a production order uses up: cut parts already in stock, raw material (Actual) and sub-assemblies. */
+const isCutting = (o: PlannedOrder) => o.operation === 'Cutting'
+
+/** What a production order uses up: cutting, its raw material (Actual); assembly, every part and sub-assembly. */
 function materialNeed(mo: PlannedOrder) {
   const need = new Map<string, number>()
   const add = (code: string, qty: number) => qty > 0 && need.set(code, clean((need.get(code) ?? 0) + qty))
   for (const l of mo.lines ?? []) {
-    if (l.material) {
-      add(l.part, l.from_stock)
-      add(l.material, l.actual)
-    } else add(l.part, l.pieces)
+    if (isCutting(mo)) add(l.material, l.actual)
+    else add(l.part, l.pieces)
   }
   return need
 }
@@ -168,9 +168,9 @@ const change = () => {
 
 const purchasesOf = (poNo: string) => state.orders.filter((o) => o.kind === 'Purchase' && o.order_no === poNo)
 
-/** Raw material still needed by released production orders that are not completed yet. */
+/** Raw material still needed by released cutting orders that are not completed yet. */
 const reserved = (code: string) =>
-  clean(state.orders.filter((o) => o.kind === 'Production' && o.status === 'Released')
+  clean(state.orders.filter((o) => isCutting(o) && o.status === 'Released')
     .flatMap((o) => o.lines ?? []).filter((l) => l.material === code).reduce((n, l) => n + l.actual, 0))
 
 /** Returned against one purchase order (any reason), or on open leftover returns (still in available stock). */
@@ -197,9 +197,13 @@ export const planning = {
     return run
   },
 
-  /** Planned -> released. One production order (MO-) per planned production; one purchase order (PO-) per supplier. */
+  /**
+   * Planned -> released. One production order (MO-) per planned production; an assembly takes its cutting orders
+   * with it. One purchase order (PO-) per supplier.
+   */
   release(ids: string[]) {
     const year = today().slice(2, 4)
+    ids = [...ids, ...state.orders.filter((o) => isCutting(o) && ids.includes(o.peg)).map((o) => o.id)]
     const count = { Production: 0, Purchase: 0 }
     const poOf = new Map<string, string>() // supplier -> PO number in this release
     const orders = state.orders.map((o) => {
@@ -297,7 +301,10 @@ export const planning = {
     return rt?.order_no
   },
 
-  /** Production order done: issues cut parts and raw material (Actual) or sub-assemblies, and adds the made quantity. */
+  /**
+   * Production order done. Cutting: issues its raw material (Actual) and adds the cut parts. Assembly: issues the parts
+   * and sub-assemblies and adds the made item. All on the shop floor; a finished good goes to the FG store.
+   */
   complete(moNo: string) {
     const mo = state.orders.find((o) => o.kind === 'Production' && o.order_no === moNo)
     if (!mo || mo.status !== 'Released') throw new Error(`Production order ${moNo} cannot be completed while it is ${mo?.status ?? 'unknown'}`)
@@ -311,10 +318,15 @@ export const planning = {
       )
     const c = change()
     need.forEach((qty, code) => c.take(code, qty, 'Available', { type: 'Issue to production', doc: moNo }, shop))
-    // A finished good goes to the finished goods store; something used in another BOM stays on the shop floor
-    const usedLater = state.bom.some((b) => b.component_code === mo.item_code)
-    c.add(mo.item_code, mo.qty, 'Available', { type: 'Production receipt', doc: moNo }, usedLater ? shop : whOf('Finished goods') ?? shop)
-    set({ ...c.saved(), orders: state.orders.map((o) => (o === mo ? { ...o, status: 'Completed' as const } : o)) }, `${moNo}: ${mo.qty} ${mo.item_code} made, material issued`)
+    const made = { type: 'Production receipt', doc: moNo }
+    if (isCutting(mo)) (mo.lines ?? []).forEach((l) => c.add(l.part, clean(l.pieces - l.from_stock), 'Available', made, shop))
+    else {
+      // A finished good goes to the finished goods store; something used in another BOM stays on the shop floor
+      const usedLater = state.bom.some((b) => b.component_code === mo.item_code)
+      c.add(mo.item_code, mo.qty, 'Available', made, usedLater ? shop : whOf('Finished goods') ?? shop)
+    }
+    const text = isCutting(mo) ? `${mo.qty} parts cut from ${mo.item_code}` : `${mo.qty} ${mo.item_code} made, parts issued`
+    set({ ...c.saved(), orders: state.orders.map((o) => (o === mo ? { ...o, status: 'Completed' as const } : o)) }, `${moNo}: ${text}`)
   },
 
   /**
@@ -546,7 +558,10 @@ export function planningRows(s: State, source: string): Row[] | undefined {
     case 'planned_orders':
       return s.orders as unknown as Row[]
     case 'production_orders':
-      return released('Production').map((o) => ({ ...o, planned_order: o.id, lines_count: o.lines?.length ?? 0 }))
+      return released('Production').map((o) => ({
+        ...o, planned_order: o.id, lines_count: o.lines?.length ?? 0, std_uom: isCutting(o) ? (itemOf.get(o.item_code)?.uom === 'mm' ? 'bars' : 'sheets') : undefined,
+        for_order: s.orders.find((p) => p.id === o.peg)?.order_no,
+      }))
     case 'production_order_lines':
       return released('Production').flatMap((o) =>
         (o.lines ?? []).map((l, i) => ({ ...l, id: `${o.order_no}-${i + 1}`, order_no: o.order_no, line: i + 1, estimate: null, scrap: null })),
