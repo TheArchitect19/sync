@@ -1,20 +1,22 @@
 import { useState, type ReactNode } from 'react'
 import { FileQuestion } from 'lucide-react'
-import { ENTITIES, type EntityDef, type FieldDef, type LinesDef } from '@/entities'
+import { ENTITIES, type EntityDef, type FieldDef } from '@/entities'
 import { useApi } from '@/lib/api'
 import { isHiddenEntity, listSessionOf } from '@/lib/registry'
 import { useOpenSession } from '@/lib/workspace'
 import { cn } from '@/lib/cn'
 import type { SessionDef } from '@/modules/define'
-import { Cell, DataGrid } from '@/components/ui/data-grid'
+import { Cell } from '@/components/ui/data-grid'
 import { Menu } from '@/components/ui/menu'
 import { DataState, Empty, PageHeader } from '@/components/ui/page'
 import { StatusTag } from '@/components/ui/tag'
 import { RecordActions } from './record-actions'
+import { LineCount, Lines } from './record-lines'
+import { OverviewTiles } from './overview-tiles'
 
 type Row = Record<string, unknown>
 
-/** One record in its own tab: key fields, then a tab per sub-grid (entity `lines`). All from config. */
+/** One record in its own tab: overview tiles, key fields, then a tab per sub-grid (entity `lines`). All from config. */
 export function DetailSession({ session, record }: { session: SessionDef; record: string }) {
   const entity = ENTITIES[session.entity!]
   const { data, error, loading } = useApi<Row>(entity.source, entity.key)
@@ -47,7 +49,8 @@ export function DetailSession({ session, record }: { session: SessionDef; record
           </>
         }
       />
-      <div className="flex gap-0.5 border-b border-line">
+      {entity.tiles && <OverviewTiles tiles={entity.tiles} lines={lines} row={row} record={record} onOpen={setTab} />}
+      <div className="flex gap-0.5 overflow-x-auto border-b border-line">
         <TabButton on={tab === -1} onClick={() => setTab(-1)}>General</TabButton>
         {lines.map((l, i) => (
           <TabButton key={l.title} on={tab === i} onClick={() => setTab(i)}>
@@ -65,7 +68,7 @@ function TabButton({ on, onClick, children }: { on: boolean; onClick: () => void
     <button
       type="button"
       onClick={onClick}
-      className={cn('-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2', on ? 'border-accent font-semibold text-ink' : 'border-transparent text-muted hover:text-ink')}
+      className={cn('-mb-px flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2', on ? 'border-accent font-semibold text-ink' : 'border-transparent text-muted hover:text-ink')}
     >
       {children}
     </button>
@@ -73,15 +76,24 @@ function TabButton({ on, onClick, children }: { on: boolean; onClick: () => void
 }
 
 function General({ entity, row }: { entity: EntityDef; row: Row }) {
+  const byKey = new Map(entity.fields.map((f) => [f.key, f]))
+  const sections = entity.sections ?? [{ title: '', fields: entity.fields.map((f) => f.key) }]
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-x-6 gap-y-3 rounded-xl border border-line px-4 py-3.5">
-      {entity.fields.map((f) => (
-        <div key={f.key}>
-          <div className="text-xs text-faint">{f.label}</div>
-          <div className="mt-0.5 font-medium">
-            <FieldValue field={f} row={row} />
+    <div className="flex flex-col gap-3">
+      {sections.map((sec) => (
+        <section key={sec.title} className="rounded-xl border border-line px-4 py-3.5">
+          {sec.title && <h3 className="m-0 mb-2.5 text-[13px] font-semibold text-muted">{sec.title}</h3>}
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-x-6 gap-y-3">
+            {sec.fields.flatMap((k) => byKey.get(k) ?? []).map((f) => (
+              <div key={f.key}>
+                <div className="text-xs text-faint">{f.label}</div>
+                <div className="mt-0.5 font-medium">
+                  <FieldValue field={f} row={row} />
+                </div>
+              </div>
+            ))}
           </div>
-        </div>
+        </section>
       ))}
     </div>
   )
@@ -91,38 +103,4 @@ function FieldValue({ field, row }: { field: FieldDef; row: Row }) {
   const v = row[field.key]
   if (v === undefined || v === null || v === '') return <span className="text-faint">—</span>
   return <Cell field={field} row={row} />
-}
-
-function useLineRows(line: LinesDef, record: string) {
-  const child = ENTITIES[line.entity]
-  const { data, error, loading } = useApi<Row>(child.source, child.key)
-  return { child, error, loading, rows: data?.filter((r) => String(r[line.field]) === record) }
-}
-
-function LineCount({ line, record }: { line: LinesDef; record: string }) {
-  const { rows } = useLineRows(line, record)
-  return rows ? <span className="rounded-full bg-canvas px-1.5 text-xs text-muted">{rows.length}</span> : null
-}
-
-function Lines({ line, record }: { line: LinesDef; record: string }) {
-  const { child, rows, error, loading } = useLineRows(line, record)
-  const open = useOpenSession()
-  const session = listSessionOf(line.entity)
-  if (error || !rows) return <DataState loading={loading} error={error} />
-  if (rows.length === 0)
-    return (
-      <Empty icon={FileQuestion} title={`No ${line.title.toLowerCase()} for ${record}`}>
-        <p className="m-0">{child.subtitle}</p>
-      </Empty>
-    )
-  return (
-    <div className="flex max-h-[60vh] flex-col overflow-hidden rounded-xl border border-line">
-      <DataGrid
-        fields={child.fields.filter((f) => f.key !== line.field)}
-        rows={rows}
-        rowKey={child.key}
-        onRowClick={child.title && session ? (r) => open(session.id, { record: String(r[child.key]) }) : undefined}
-      />
-    </div>
-  )
 }

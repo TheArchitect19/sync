@@ -20,6 +20,7 @@ const TABLES: Record<string, unknown[]> = {
     { supplier_code: 'S-1', supplier_name: 'Supplier One', item_code: 'T', price: 20, lead_time_days: 7 },
   ],
   suppliers: [{ code: 'S-1', name: 'Supplier One' }],
+  customers: [{ code: 'C-1', name: 'Acme' }],
 }
 vi.mock('@/lib/db', () => ({ fetchRows: async (t: string) => TABLES[t] }))
 
@@ -77,5 +78,12 @@ describe('planning store', () => {
     planning.importStock([{ item_code: 'PL', warehouse: 'WH', on_hand: 2500000 }])
     expect(planningState().stale).toBe('Stock uploaded')
     expect(rows('v_stock').find((r) => r.item_code === 'PL')).toMatchObject({ std_pieces: 2.5 })
+  })
+
+  it('serves customers, suppliers, prices and item groups; demand carries the customer code', () => {
+    expect(rows('v_demand')[0]).toMatchObject({ customer_name: 'Acme', customer_code: 'C-1' })
+    expect(rows('customers').map((c) => c.code)).toEqual(['C-1'])
+    expect(rows('v_supplier_prices').map((p) => p.id)).toEqual(['S-1|PL', 'S-1|T'])
+    expect(rows('item_groups').find((g) => g.code === 'PLATE')).toMatchObject({ parent: 'RM', level: 2, parent_description: 'Raw material' })
   })
 })

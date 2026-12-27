@@ -21,6 +21,16 @@ export interface LinesDef {
   field: string
 }
 
+/** A number on the record's overview: count (or sum of `sum`) of the rows of one of its tabs; a click opens that tab. */
+export interface TileDef {
+  label: string
+  lines: string // title of a `lines` entry
+  sum?: string // row field to add up; default: count rows
+  unit?: string // record field holding the unit of the sum (e.g. 'uom')
+  where?: Record<string, string[]> // only rows whose field has one of these values
+  tone?: 'ok' | 'warn' | 'bad' | 'info'
+}
+
 export interface EntityDef {
   title?: string // singular; when set, a row opens its own detail tab ('Item FG-1001')
   plural: string
@@ -29,6 +39,8 @@ export interface EntityDef {
   key: string // unique per row; also the default order
   label?: string // field shown under the record title on the detail page
   fields: FieldDef[]
+  sections?: { title: string; fields: string[] }[] // General tab in groups (default: all fields in one)
+  tiles?: TileDef[] // overview numbers above the tabs
   lines?: LinesDef[] // detail tabs; their sessions also fill the Related menu
   actions?: { id: string; label: string }[] // status actions (api send); the API decides which apply to a row
 }
@@ -48,28 +60,87 @@ export const ENTITIES: Record<string, EntityDef> = {
     source: 'items',
     key: 'code',
     label: 'description',
+    tiles: [
+      { label: 'On hand', lines: 'Stock', sum: 'on_hand', unit: 'uom', tone: 'ok' },
+      { label: 'Open demand', lines: 'Demand', sum: 'qty', unit: 'uom', where: { status: ['Open', 'Planned'] }, tone: 'warn' },
+      { label: 'Planned orders', lines: 'Planned orders', where: { status: ['Planned'] }, tone: 'info' },
+      { label: 'Production orders open', lines: 'Production orders', where: { status: ['Released'] } },
+      { label: 'Purchase order lines', lines: 'Purchase order lines' },
+      { label: 'Suppliers', lines: 'Suppliers' },
+      { label: 'Components', lines: 'Components' },
+      { label: 'Where used', lines: 'Where used' },
+      { label: 'Parts cut from it', lines: 'Parts cut from it' },
+    ],
+    sections: [
+      { title: 'General', fields: ['code', 'description', 'item_type', 'item_group', 'uom'] },
+      { title: 'Planning and purchase', fields: ['lead_time_days'] },
+      { title: 'Standard piece (what the supplier sells)', fields: ['std_length', 'std_width', 'std_thickness', 'std_weight_kg'] },
+    ],
     lines: [
-      { title: 'Components', entity: 'bom', field: 'parent_code' },
-      { title: 'Where used', entity: 'bom', field: 'component_code' },
-      { title: 'Parts cut from it', entity: 'bom', field: 'material' },
       { title: 'Stock', entity: 'stock', field: 'item_code' },
       { title: 'Demand', entity: 'demand', field: 'item_code' },
+      { title: 'Planned orders', entity: 'planned_order', field: 'item_code' },
       { title: 'Production orders', entity: 'production_order', field: 'item_code' },
       { title: 'Purchase order lines', entity: 'purchase_order_line', field: 'item_code' },
       { title: 'Suppliers', entity: 'supplier_price', field: 'item_code' },
       { title: 'Requisitions', entity: 'requisition', field: 'item_code' },
+      { title: 'Components', entity: 'bom', field: 'parent_code' },
+      { title: 'Where used', entity: 'bom', field: 'component_code' },
+      { title: 'Parts cut from it', entity: 'bom', field: 'material' },
     ],
     fields: [
       { key: 'code', label: 'Item' },
       { key: 'description', label: 'Description' },
       { key: 'item_type', label: 'Make / Buy', type: 'status' },
-      { key: 'item_group', label: 'Item group' },
+      link('item_group', 'Item group', 'item_group'),
       { key: 'uom', label: 'UoM' },
       { key: 'lead_time_days', label: 'Lead time (days)', type: 'number' },
       { key: 'std_length', label: 'Std length (mm)', type: 'number' },
       { key: 'std_width', label: 'Std width (mm)', type: 'number' },
       { key: 'std_thickness', label: 'Std thickness (mm)', type: 'number' },
       { key: 'std_weight_kg', label: 'Std piece weight (kg)', type: 'number' },
+    ],
+  },
+  item_group: {
+    title: 'Item group',
+    plural: 'Item groups',
+    subtitle: 'How items are grouped, in two levels: a group (e.g. Raw material) and its sub-groups (e.g. Plates).',
+    source: 'item_groups',
+    key: 'code',
+    label: 'description',
+    tiles: [
+      { label: 'Items', lines: 'Items' },
+      { label: 'Sub-groups', lines: 'Sub-groups' },
+    ],
+    lines: [
+      { title: 'Items', entity: 'item', field: 'item_group' },
+      { title: 'Sub-groups', entity: 'item_group', field: 'parent' },
+    ],
+    fields: [
+      { key: 'code', label: 'Group' },
+      { key: 'description', label: 'Description' },
+      link('parent', 'Part of', 'item_group'),
+      { key: 'level', label: 'Level', type: 'number' },
+      { key: 'sub_groups', label: 'Sub-groups', type: 'number' },
+      { key: 'items', label: 'Items', type: 'number' },
+    ],
+  },
+  planned_order: {
+    plural: 'Planned orders',
+    subtitle: 'What the last MRP run suggests making or buying. Release them in Planned Orders.',
+    source: 'planned_orders',
+    key: 'id',
+    fields: [
+      { key: 'id', label: 'Planned order' },
+      { key: 'kind', label: 'Make / Buy', type: 'status' },
+      itemLink('item_code', 'Item'),
+      { key: 'qty', label: 'Quantity', type: 'number' },
+      { key: 'uom', label: 'UoM' },
+      { key: 'start_date', label: 'Start / order by', type: 'date' },
+      { key: 'due_date', label: 'Needed by', type: 'date' },
+      { key: 'peg', label: 'For' },
+      { key: 'order_no', label: 'Released as' },
+      status,
     ],
   },
   customer: {
@@ -79,6 +150,12 @@ export const ENTITIES: Record<string, EntityDef> = {
     source: 'customers',
     key: 'code',
     label: 'name',
+    tiles: [
+      { label: 'Open demand', lines: 'Demand', where: { status: ['Open', 'Planned'] }, tone: 'warn' },
+      { label: 'Ready to ship', lines: 'Demand', where: { status: ['Ready to ship'] }, tone: 'ok' },
+      { label: 'Quotations', lines: 'Quotations' },
+      { label: 'Sales orders', lines: 'Sales orders' },
+    ],
     lines: [
       { title: 'Quotations', entity: 'quotation', field: 'customer_code' },
       { title: 'Sales orders', entity: 'sales_order', field: 'customer_code' },
@@ -101,10 +178,18 @@ export const ENTITIES: Record<string, EntityDef> = {
     source: 'suppliers',
     key: 'code',
     label: 'name',
+    tiles: [
+      { label: 'Open purchase orders', lines: 'Purchase orders', where: { status: ['Released'] }, tone: 'warn' },
+      { label: 'Received', lines: 'Purchase orders', where: { status: ['Received'] }, tone: 'ok' },
+      { label: 'Goods receipts', lines: 'Goods receipts' },
+      { label: 'Purchase returns', lines: 'Purchase returns' },
+      { label: 'Items priced', lines: 'Price list' },
+    ],
     lines: [
       { title: 'Price list', entity: 'supplier_price', field: 'supplier_code' },
       { title: 'Purchase orders', entity: 'purchase_order', field: 'supplier_code' },
       { title: 'Goods receipts', entity: 'goods_receipt', field: 'supplier_code' },
+      { title: 'Purchase returns', entity: 'purchase_return', field: 'supplier_code' },
     ],
     fields: [
       { key: 'code', label: 'Supplier' },

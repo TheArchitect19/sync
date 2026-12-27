@@ -1,7 +1,7 @@
 // The client's sample, in the same layout as the upload files (root CLAUDE.md §7). "Load sample data" runs these
 // rows through the normal upload checks. Standard sizes, suppliers and prices are test values until the client
 // gives real ones; they match db/demo.sql.
-import type { Supplier } from './planning'
+import type { Customer, Supplier } from './planning'
 import type { SupplierPrice } from './mrp'
 
 const fg = ['SR130', 'Beam']
@@ -25,6 +25,10 @@ export const SAMPLE_DEMAND: unknown[][] = [
 export const SAMPLE_SUPPLIERS: Supplier[] = [
   { code: 'S-2001', name: 'Test Plate Supplier', city: 'Pune', state: 'Maharashtra', payment_terms: 'Net 30' },
   { code: 'S-2002', name: 'Test Tube Supplier', city: 'Raipur', state: 'Chhattisgarh', payment_terms: 'Net 45' },
+]
+
+export const SAMPLE_CUSTOMERS: Customer[] = [
+  { code: 'C-1001', name: 'Apex Controls', city: 'Nashik', state: 'Maharashtra', payment_terms: 'Net 30' },
 ]
 
 const price = (supplier: Supplier, item_code: string, p: number, lead_time_days: number): SupplierPrice =>

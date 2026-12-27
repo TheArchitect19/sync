@@ -1,5 +1,6 @@
 // Upload formats and row checks (root CLAUDE.md §6.5). Pure: raw sheet rows in, checked rows out.
 import { byLength, type BomLine, type Demand, type Item, type StockLine } from './mrp'
+import { defaultGroup } from './item-groups'
 
 export type ImportKind = 'bom' | 'demand' | 'stock'
 
@@ -81,9 +82,12 @@ export function checkBom(rows: Raw[], current: { items: Item[]; bom: BomLine[] }
     const [fg, fgDesc, levelText, itemNo, desc, material, thick, width, length, qty, , stdL, stdW, stdT, cutText, leadText] = c
     const level = num(levelText)
     const lead = opt(leadText)
-    const make = (code: string, description: string, uom = 'EA'): Item => {
+    const make = (code: string, description: string, kind: 'fg' | 'sub-assembly' | 'part'): Item => {
       const old = known.get(code)
-      return { ...old, code, description: description || old?.description || code, item_type: 'Make', uom: old?.uom ?? uom, lead_time_days: lead ?? old?.lead_time_days ?? 0 }
+      return {
+        ...old, code, description: description || old?.description || code, item_type: 'Make', uom: old?.uom ?? 'EA',
+        lead_time_days: lead ?? old?.lead_time_days ?? 0, item_group: old?.item_group || defaultGroup(kind),
+      }
     }
     const fail = (error: string) => ({ line: lineOf(r, i), cells: c, error, record: { items: [] } })
 
@@ -94,7 +98,7 @@ export function checkBom(rows: Raw[], current: { items: Item[]; bom: BomLine[] }
       path.length = 0
       path[0] = fg
       fileParents.add(fg)
-      return { line: lineOf(r, i), cells: c, record: { items: [make(fg, fgDesc)] } }
+      return { line: lineOf(r, i), cells: c, record: { items: [make(fg, fgDesc, 'fg')] } }
     }
 
     const parent = path[level - 1] ?? (level === 1 ? fg : '')
@@ -109,7 +113,7 @@ export function checkBom(rows: Raw[], current: { items: Item[]; bom: BomLine[] }
     if (!material) {
       const line: BomLine = { parent_code: parent, component_code: itemNo, qty_per: q, description: desc || null }
       lines.push(line)
-      return { line: lineOf(r, i), cells: c, record: { items: [make(itemNo, desc)], line } }
+      return { line: lineOf(r, i), cells: c, record: { items: [make(itemNo, desc, 'sub-assembly')], line } }
     }
 
     const w = opt(width)
@@ -139,9 +143,10 @@ export function checkBom(rows: Raw[], current: { items: Item[]; bom: BomLine[] }
     const raw: Item = {
       ...old, code: material, description: old?.description ?? material, item_type: 'Buy', uom: plate ? 'mm²' : 'mm',
       lead_time_days: old?.lead_time_days ?? 0, std_length: sL, std_width: plate ? sW : null, std_thickness: sT,
+      item_group: old?.item_group || defaultGroup(plate ? 'plate' : 'tube'),
     }
     if (!error) lines.push(line)
-    return { line: lineOf(r, i), cells: c, error, record: { items: [make(itemNo, desc), raw], line } }
+    return { line: lineOf(r, i), cells: c, error, record: { items: [make(itemNo, desc, 'part'), raw], line } }
   })
 
   // A sub-assembly needs rows under it; and no item may end up inside itself

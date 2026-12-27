@@ -4,13 +4,15 @@ import { byLength, footprint, netPerFg, pieceMeasure, runMrp, stdMeasure, type B
 import { clean } from './nesting'
 import { FORMATS, checkBom, checkDemand, sheetRows, type BomRecord } from './import'
 import { printPurchaseOrder } from './po-document'
-import { SAMPLE_BOM, SAMPLE_DEMAND, SAMPLE_PRICES, SAMPLE_SUPPLIERS } from './sample'
+import { SAMPLE_BOM, SAMPLE_CUSTOMERS, SAMPLE_DEMAND, SAMPLE_PRICES, SAMPLE_SUPPLIERS } from './sample'
+import { groupRows } from './item-groups'
 
 // The MRP demo's in-browser "backend": inputs load from the demo database once; uploads, MRP runs, releases,
 // receipts and completions live here (a page refresh starts again). Components only read state and call actions.
 
 type Row = Record<string, unknown>
 export interface Supplier { code: string; name: string; city?: string; state?: string; payment_terms?: string }
+export type Customer = Supplier // same columns
 export interface Run { id: string; at: string; production: number; purchase: number; exceptions: number; demandIds: string[] }
 /** Leftover material sent back to the supplier it was bought from (only whole pieces are bought, see mrp.ts). */
 export interface PurchaseReturn {
@@ -35,12 +37,13 @@ interface State {
   returns: PurchaseReturn[]
   prices: SupplierPrice[] // cheapest first: a material is bought from the first supplier of its item
   suppliers: Supplier[]
+  customers: Customer[]
   runs: Run[]
   stale: string | null // why the last run is out of date
   log: { at: string; text: string }[]
 }
 
-const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], orders: [], receipts: [], returns: [], prices: [], suppliers: [], runs: [], stale: null, log: [] }
+const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], orders: [], receipts: [], returns: [], prices: [], suppliers: [], customers: [], runs: [], stale: null, log: [] }
 let state: State = EMPTY
 const seq = { planned: 0, MO: 0, PO: 0, GR: 0, RT: 0, run: 0 }
 const listeners = new Set<() => void>()
@@ -71,9 +74,10 @@ export function loadPlanning() {
     fetchRows<Demand>('v_demand', 'id'),
     fetchRows<SupplierPrice>('v_supplier_prices', 'price'),
     fetchRows<Supplier>('suppliers', 'code'),
+    fetchRows<Customer>('customers', 'code'),
   ]).then(
-    ([items, bom, stock, demand, prices, suppliers]) =>
-      set({ status: 'ready', items, bom, stock, demand, prices, suppliers }, `Loaded ${items.length} items, ${bom.length} BOM lines and ${demand.length} demand lines`),
+    ([items, bom, stock, demand, prices, suppliers, customers]) =>
+      set({ status: 'ready', items, bom, stock, demand, prices, suppliers, customers }, `Loaded ${items.length} items, ${bom.length} BOM lines and ${demand.length} demand lines`),
     (e: Error) => {
       // No demo database (e.g. no .env.local): start from the built-in sample so the MRP can still be shown
       set({ status: 'ready' }, `Demo database not reachable (${e.message})`)
@@ -272,6 +276,7 @@ export const planning = {
     planning.importBom(bom.map((r) => r.record))
     planning.importDemand(checkDemand(sheetRows(SAMPLE_DEMAND, FORMATS.demand.columns), state).map((r) => r.record))
     if (!state.prices.length) set({ prices: SAMPLE_PRICES, suppliers: SAMPLE_SUPPLIERS })
+    if (!state.customers.length) set({ customers: SAMPLE_CUSTOMERS })
     set({}, 'Sample data loaded: SR130 Beam BOM (7 parts) and demand DEM-001 for 500')
   },
 
@@ -374,7 +379,11 @@ export function planningRows(s: State, source: string): Row[] | undefined {
       // Ready to ship once every order made directly for it is completed (the rest came from stock)
       const ready = (id: string) => s.orders.filter((o) => o.peg === id).every((o) => o.status === 'Completed' || o.status === 'Closed')
       const status = (id: string) => (!planned.has(id) || s.stale ? 'Open' : ready(id) ? 'Ready to ship' : 'Planned')
-      return s.demand.map((d) => ({ ...d, item_description: itemOf.get(d.item_code)?.description, uom: itemOf.get(d.item_code)?.uom, status: status(d.id) }))
+      const customerOf = new Map(s.customers.map((c) => [c.name, c.code]))
+      return s.demand.map((d) => ({
+        customer_code: customerOf.get(d.customer_name), ...d,
+        item_description: itemOf.get(d.item_code)?.description, uom: itemOf.get(d.item_code)?.uom, status: status(d.id),
+      }))
     }
     case 'planned_orders':
       return s.orders as unknown as Row[]
@@ -421,6 +430,17 @@ export function planningRows(s: State, source: string): Row[] | undefined {
     }
     case 'v_goods_receipts':
       return s.receipts
+    case 'suppliers':
+      return s.suppliers as unknown as Row[]
+    case 'customers':
+      return s.customers as unknown as Row[]
+    case 'item_groups':
+      return groupRows(s.items)
+    case 'v_supplier_prices':
+      return s.prices.map((p) => {
+        const item = itemOf.get(p.item_code)
+        return { id: `${p.supplier_code}|${p.item_code}`, description: item?.description, uom: stdOf(item) ? 'std piece' : item?.uom, ...p }
+      })
     case 'purchase_returns':
       return s.returns.map(({ lines, ...r }) => {
         const amounts = lines.map((l) => lineAmount(itemOf.get(l.item_code), l))
@@ -453,6 +473,7 @@ function lineAmount(item: Item | undefined, l: PurchaseReturn['lines'][number]) 
 export const PLANNING_SOURCES = new Set([
   'items', 'v_stock', 'v_bom_lines', 'v_demand', 'planned_orders', 'production_orders', 'production_order_lines',
   'purchase_orders', 'purchase_order_lines', 'v_goods_receipts', 'purchase_returns', 'purchase_return_lines',
+  'suppliers', 'customers', 'v_supplier_prices', 'item_groups',
 ])
 
 // Status actions on the planning documents (entity `actions`, called through lib/api send)

@@ -15,7 +15,7 @@ export const MODULES: ModuleDef[] = [
     Customers: [['Customers', list('customer')]],
   }),
   defineModule('master', 'Items & Engineering', Boxes, 2, {
-    Items: [['Items', list('item')], 'Item Groups'],
+    Items: [['Items', list('item')], ['Item Groups', list('item_group')]],
     Engineering: [['Bills of Material', custom]],
   }),
   defineModule('planning', 'Planning', CalendarRange, 6, {

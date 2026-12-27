@@ -302,6 +302,9 @@ interface EntityDef {
   fields: FieldDef[];
   chips?: { id: string; label: string; filter: Record<string, unknown> }[];
   tabs?: { title: string; fields?: string[]; lines?: string }[];   // detail layout; lines = child entity
+  sections?: { title: string; fields: string[] }[];   // General tab in titled groups
+  tiles?: { label: string; lines: string; sum?: string; unit?: string; where?: Record<string, string[]> }[];
+                           // overview numbers: count / sum of one tab's rows; a click opens that tab
   actions?: { id: string; label: string; primary?: boolean; bulk?: boolean }[]; // calls api send()
   related?: { label: string; session: string; filter: Record<string, string> }[]; // '$key' = this record
 }
@@ -438,7 +441,7 @@ a start date in the past) · **Session** one screen opened in a tab.
 - Follow the **Karpathy guidelines** skill (`.claude/skills/karpathy-guidelines/SKILL.md`): think
   before coding and state assumptions, simplicity first, surgical changes, and verifiable success criteria.
 - Build **step by step** (§8). Show the result and wait for approval before the next step.
-  Current plan: step 1 done (lean menu, awaiting review). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
+  Current plan: step 1 done (lean menu), step 2 done (overview screens, awaiting review). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
   panel and bulk release, Production / Purchase Orders, Data Import for BOM / demand / stock).
   Phase 2 extras done: record detail tabs (`?id=`, General + sub-grid tabs from entity `lines`, `Related ▾`),
   link cells between records, the BOM tree view (`features/mfg/bom.tsx`, `demo/bom.ts`), and the
