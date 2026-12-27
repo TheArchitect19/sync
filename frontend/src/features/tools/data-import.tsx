@@ -15,7 +15,7 @@ import { cn } from '@/lib/cn'
 type Loaded = { name: string; rows: Checked<unknown>[] }
 type Inputs = { items: Item[]; bom: BomLine[]; stock: StockLine[]; demand: Demand[] }
 
-const TARGET: Record<ImportKind, string> = { bom: 'mfg.bills-of-material', demand: 'planning.customer-demand', stock: 'wh.stock-on-hand' }
+const TARGET: Record<ImportKind, string> = { bom: 'master.bills-of-material', demand: 'planning.customer-demand', stock: 'wh.stock-on-hand' }
 
 function check(kind: ImportKind, raw: Raw[], s: Inputs): Checked<unknown>[] {
   return kind === 'bom' ? checkBom(raw, s) : kind === 'demand' ? checkDemand(raw, s) : checkStock(raw, s)
@@ -79,7 +79,7 @@ export function DataImport() {
   const loadSample = () => {
     planning.loadSample()
     toast('Sample loaded: SR130 Beam BOM and demand DEM-001 × 500. Run MRP next.')
-    open('planning.planning-cockpit')
+    open('home.dashboard')
   }
 
   if (s.status !== 'ready') return <DataState loading={s.status !== 'error'} error={s.error} />

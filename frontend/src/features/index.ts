@@ -7,9 +7,9 @@ import { BillsOfMaterial } from './mfg/bom'
 
 /** Sessions with their own page (type 'custom' in src/modules). */
 export const CUSTOM_SESSIONS: Record<string, ComponentType> = {
-  'planning.planning-cockpit': Cockpit,
+  'home.dashboard': Cockpit,
   'planning.mrp-run': MrpRun,
   'planning.planned-orders': PlannedOrders,
-  'tools.data-import': DataImport,
-  'mfg.bills-of-material': BillsOfMaterial,
+  'admin.data-import': DataImport,
+  'master.bills-of-material': BillsOfMaterial,
 }

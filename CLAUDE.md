@@ -14,10 +14,16 @@ plan. **How** to write front-end code (stack, folder rules, API access, conventi
 
 - **Client today:** a manufacturer running on Excel. They have a drawing / **Bill of Materials (BOM)**
   per **finished good (FG)**, current stock, and customer **demand** (FG, quantity, due date).
-- **First goal (MVP demo):** upload BOM + demand + stock, **run MRP**, review **planned production
-  orders** and **planned purchase orders**, then **release** them as real orders.
-- **Bigger goal:** a full ERP (sales, procurement, warehousing, finance, …) where every module
-  links to the others. The MVP is the first slice of that.
+- **How the client works (27-Dec-2026):** a small steel fabricator (beams, columns). A customer sends an RFQ;
+  the client prices a **quotation**, loads **items** and the **BOM**, and the accepted quote becomes the **demand**.
+  **MRP** explodes the BOM and gives what to buy. Planned purchases are released as **purchase orders**; goods are
+  received with a **GRN** (an *Inspection required* tick box sends them to **inspection** first, then they are
+  available). Material is **transferred** to the shop-floor warehouse. **Cutting orders** (one per raw material per
+  FG order: how much of each plate / tube to cut) and the **assembly order** are released and completed; the FG then
+  shows in stock. Then **sales and purchase invoices** with GST, payments and receipts, and the ledgers.
+- **Scope now:** only what this process needs (§5), plus **overview screens**: one screen per record (item,
+  customer, supplier, sales order) with all its stock, orders and documents, and drill-down from every number.
+  The full 19-module ERP stays in the code for when the business grows.
 - **Current phase: front end only.** No backend and no data model yet. Data comes from an in-browser
   mock layer (see §6) built so a real API can replace it later without touching screens.
 
@@ -179,7 +185,7 @@ font is 13 px.
   pages list them under `Related ▾`.
 - **URL = active session.** Route `/s/$sessionId?id=&tab=&q=` (TanStack Router `validateSearch`).
   This single dynamic route replaces one route per session (there will be 150+ sessions). Home is
-  `/` and shows the user's start session (default: Planning Cockpit).
+  `/` and shows the user's start session (default: Home › Dashboard).
 
 ### Cross-module flows (what "everything is linked" means)
 
@@ -197,34 +203,30 @@ font is 13 px.
 
 ## 5. Module catalog (menu = Module → Group → Session)
 
-Legend after each session: **L** list (+ its detail record), **D** detail only, **B** dashboard,
-**P** process, **S** settings. ★ = built for real in the MVP (Phase 3). Everything else starts as
-`placeholder` or as a config-only list with invented seed data.
+The menu (`src/modules/index.ts`) has only what the client uses today. Legend: **L** list (+ its detail record),
+**B** dashboard, **P** process / custom page, **S** settings; *(n)* = placeholder until build step n (§8).
 
 | # | Module (id) | Groups → sessions |
 |---|---|---|
-| 1 | **Process** (`process`) | *Workflows:* My Tasks L, Workflow Definitions L, Running Workflows L · *Approvals:* Approval Requests L, Approval History L · *Monitor:* Process Monitor B, Event Log L |
-| 2 | **Rules** (`rules`) | *Business Rules:* Validation Rules L, Field Defaults L, Alert Rules L · *Approval Rules:* Approval Matrix L, Spend Limits L · *Numbering:* Number Series L · *Pricing Rules:* Price Rules L, Discount Rules L |
-| 3 | **Master Data** (`master`) | *Items:* Items ★L, Item Groups L, Units of Measure L, UoM Conversions L · *Business Partners:* Customers L, Suppliers L, Contacts L, Addresses L · *Organization:* Companies L, Sites & Plants L, Departments L, Employees L |
-| 4 | **CRM** (`crm`) | *Pipeline:* CRM Dashboard B, Leads L, Opportunities L · *Engagement:* Activities L, Campaigns L · *Accounts:* Accounts L (link → Customers), Contacts L |
-| 5 | **Sales** (`sales`) | *Overview:* Sales Dashboard B · *Orders:* Quotations L, Sales Orders L, Sales Contracts L, Sales Returns L · *Pricing:* Price Lists L, Discounts L · *Settings:* Sales Parameters S |
-| 6 | **Project** (`project`) | *Projects:* Projects L, WBS & Tasks L, Milestones L · *Control:* Project Budgets L, Project Costs L, Timesheets L · *Overview:* Project Dashboard B |
-| 7 | **Planning** (`planning`) | *Overview:* Planning Cockpit ★B · *Demand:* Customer Demand ★L, Demand Forecast L · *MRP:* MRP Run ★P, Planned Orders ★L, Exception Messages L, Pegging Explorer D · *Master Schedule:* Master Production Schedule L · *Capacity:* Resource Load B · *Settings:* Item Planning Data L, Planning Parameters S |
-| 8 | **Manufacturing** (`mfg`) | *Engineering:* Bills of Material ★L, Routings L, Operations L, Work Centers L, Engineering Changes L · *Production:* Production Orders ★L, Dispatch List L, Material Issue L, Production Reporting L · *Overview:* Production Dashboard B |
-| 9 | **Procurement** (`proc`) | *Overview:* Procurement Dashboard B · *Buying:* Purchase Requisitions L, RFQs L, Purchase Orders ★L, Purchase Returns L, Purchase Contracts L · *Suppliers:* Supplier Price Lists L, Supplier Performance B · *Settings:* Procurement Parameters S |
-| 10 | **Warehousing** (`wh`) | *Stock:* Stock On Hand ★L, Stock Transactions L, Lots & Serials L · *Inbound:* Goods Receipts L, Put-away L · *Outbound:* Pick Lists L, Shipments L · *Internal:* Transfers L, Cycle Counts L, Stock Adjustments L · *Setup:* Warehouses L, Locations L |
-| 11 | **Freight** (`freight`) | *Transport:* Loads L, Shipments in Transit L, Tracking B · *Carriers:* Carriers L, Freight Rates L, Routes L · *Costs:* Freight Costs L |
-| 12 | **Service** (`service`) | *Customer Service:* Installed Base L, Service Contracts L, Service Orders L, Warranty Claims L · *Maintenance:* Maintenance Plans L, Maintenance Orders L · *Resources:* Technicians L |
-| 13 | **Quality** (`quality`) | *Inspection:* Inspection Plans L, Inspections L (incoming / in-process / final) · *Issues:* Non-conformances L, Corrective Actions (CAPA) L · *Assets:* Calibration L, Certificates L · *Overview:* Quality Dashboard B |
-| 14 | **Financials** (`fin`) | *General Ledger:* Chart of Accounts L, Journal Entries L, Trial Balance D · *Payables:* Supplier Ledger L, Payments L · *Receivables:* Customer Ledger L, Receipts L · *Cash & Bank:* Bank Accounts L, Bank Reconciliation P · *Assets:* Fixed Assets L, Depreciation Run P · *Costing:* Cost Centers L, Standard Costs L · *Close:* Budgets L, Period Close P, Financial Reports B |
-| 15 | **Invoicing** (`inv`) | *Sales:* Sales Invoices L, Credit Notes L · *Purchase:* Purchase Invoices L (3-way match), Debit Notes L · *Batches:* Invoice Batches L · *Settings:* Payment Terms L |
-| 16 | **Localization** (`loc`) | *India (first):* GST Tax Codes L, GST Registrations L, E-Invoice (IRN) L, E-Way Bills L, GST Returns B · *General:* Countries L, Tax Settings S, Languages L |
-| 17 | **Common** (`common`) | *Reference:* Currencies L, Exchange Rates L, Calendars L, Holidays L, Payment Methods L · *Records:* Documents & Attachments L, Notes L, Audit Trail L |
-| 18 | **Tools** (`tools`) | *Data:* Data Import ★P (BOM / demand / stock / any entity), Data Export P · *Automation:* Job Scheduler L, Integrations L · *Security:* Users L, Roles L, Permissions L · *Customize:* Column Layouts L, Report Designer P |
-| 19 | **Options** (`options`) | *Personal:* Preferences S (language, date/number format, start session), Favorites L, Notifications S, Keyboard Shortcuts D, About D |
+| 1 | **Home** (`home`) | *Overview:* Dashboard B (process strip RFQ → invoice, KPI tiles, needs attention) |
+| 2 | **Sales** (`sales`) | *Orders:* Quotations L (costed: material from the MRP layout / nesting engine × supplier price, fabrication per kg, overhead, margin), Sales Orders L · *Customers:* Customers L |
+| 3 | **Items & Engineering** (`master`) | *Items:* Items L (overview screen), Item Groups *(2)* · *Engineering:* Bills of Material P |
+| 4 | **Planning** (`planning`) | *Demand:* Customer Demand L (replaced by sales orders in step 6) · *MRP:* MRP Run P, Planned Orders P |
+| 5 | **Purchasing** (`proc`) | *Buying:* Purchase Requisitions L (non-MRP buys), Purchase Orders L, Purchase Returns L · *Suppliers:* Suppliers L, Supplier Prices L |
+| 6 | **Warehouse** (`wh`) | *Inbound:* Goods Receipts L, Inspections *(3)* · *Stock:* Stock On Hand L, Transfers L, Stock Movements *(3)* · *Setup:* Warehouses L (Main Store, Shop Floor, FG Store) |
+| 7 | **Production** (`mfg`) | *Production:* Production Orders L (cutting + assembly) |
+| 8 | **Invoicing** (`inv`) | *Sales:* Sales Invoices *(7)* · *Purchase:* Purchase Invoices *(7)* (checked against PO price and GRN qty) · *Setup:* GST Tax Codes *(7)*, Payment Terms *(7)* |
+| 9 | **Finance** (`fin`) | *General Ledger:* Chart of Accounts, Journal Entries, Trial Balance *(8)* · *Payables:* Supplier Ledger, Payments *(8)* · *Receivables:* Customer Ledger, Receipts *(8)* |
+| 10 | **Administration** (`admin`) | *Approvals:* Approval Rules, Approval Requests *(9)* · *Security:* Users, Roles *(9)* · *Data:* Data Import P · *Personal:* Preferences S |
 
-MVP extras that link to the ★ sessions: **Released Orders** is not a separate session; released
-planned orders become rows in *Production Orders* (mfg) and *Purchase Orders* (proc).
+**For later (not in the menu, kept in `src/modules/full-erp.ts`):** CRM, Project, Freight, Service, Quality beyond
+incoming inspection (NCR, CAPA, calibration), the rest of Financials (bank, fixed assets, costing, close),
+Localization beyond GST on invoices (e-invoice, e-way bill, GST returns), Process monitor, Rules beyond approvals,
+Common, Tools beyond users / roles / import, routings, work centers, capacity, forecast, MPS, supplier RFQs,
+shipments and the module dashboards. Do not show them to the client unless the user asks.
+
+Released planned orders become rows in *Production Orders* and *Purchase Orders*; there is no separate
+"released orders" session.
 
 ---
 
@@ -248,7 +250,7 @@ frontend/
     app/          main.tsx, App.tsx, router.tsx (/ and /s/$sessionId), styles.css (tokens §3.2)
     lib/          api.ts (single data entry point), db.ts (fetch /api/rows), format.ts, cn.ts, settings.ts,
                   workspace.ts (open tabs, favorites, recents, rail size), registry.ts (sessionId → definition)
-    modules/      define.ts (types + defineModule helper), index.ts (all 19 modules; split per module only if it grows)
+    modules/      define.ts (types + defineModule helper), index.ts (the menu, §5), full-erp.ts (19-module catalog for later)
     entities/     index.ts: per entity the source table/view and the fields to show (config only)
     dashboards/   index.ts: module dashboards (steps, KPI tiles, attention) by session id (config only)
     settings/     index.ts: settings forms by session id (config only); values in lib/settings.ts (browser)
@@ -400,19 +402,24 @@ sizes for one material, a sub-assembly with no rows below it, loops. Import is b
 
 ## 8. Build phases
 
-Each phase ends runnable (`pnpm dev`), type-checked, and reviewed by the user before the next one starts.
+Earlier phases (done): 0 scaffold, 1 shell, 2 building blocks, 3 MRP MVP, 4 config-driven sales / procurement /
+warehousing lists. The current plan (27-Dec-2026) numbers its steps 1–10; placeholders show their step as the phase.
+Each step ends runnable (`pnpm dev`), type-checked, tested, and reviewed by the user before the next one starts.
 
-| Phase | Scope | Done when |
+| Step | Scope | Done when |
 |---|---|---|
-| **0. Scaffold** | Vite + React + TS + Tailwind v4 + TanStack Router + lucide-react in `frontend/`; tokens in `styles.css`; scripts per `frontend/CLAUDE.md` | Blank app runs, typecheck passes |
-| **1. Shell** | TopBar, ModuleRail + MenuFlyout (all 19 modules from §5), SessionTabs, StatusBar, CommandPalette, registry, `/s/$sessionId` route, PlaceholderSession, favorites and recents | Every menu entry opens a tab, tabs keep state, Ctrl K works |
-| **2. Building blocks** | `components/ui` (DataGrid, Tag, Dialog, Toast, Menu, Field, Empty, Stat), mock `api.ts`/`server.ts`/`db.ts`, entity schema, generic List / Detail / Dashboard / Settings sessions | One entity (Items) works end to end from config alone: list, filter, sort, detail, related links |
-| **3. MVP: Planning + Manufacturing** | Items, Bills of Material (tree), Stock On Hand, Customer Demand, Data Import (BOM / demand / stock), MRP Run, Planned Orders (chips, bulk release, side panel "Why?"), Production Orders, Purchase Orders, Planning Cockpit, out-of-date flow, `mrp.test.ts` | The client demo from §1 works end to end, matching `mockups/syncone-ui.html` |
-| **4. Order-to-cash and procure-to-pay** | Sales (quotations, orders), Procurement (requisitions, POs), Warehousing (receipts, shipments, transfers) as config-driven list/detail with links and simple status actions | Each flow in §4 is clickable across modules with seed data |
-| **5. Breadth** | CRM, Project, Freight, Service, Quality, Financials, Invoicing, Localization (India GST), Process, Rules, Common, Tools, Options: list/detail/settings from config, dashboards where listed | No placeholder left in the main flows; the rest are list sessions with seed data |
-| **6. Polish** | Column chooser, CSV export, keyboard shortcuts, loading/empty states, responsive checks, accessibility pass | Ready for a client walkthrough |
+| **1. Lean menu** | The 10 modules of §5, demo mode removed, full catalog moved to `full-erp.ts` | Menu shows only §5; every entry opens |
+| **2. Overview screens** | Item overview (tiles: stock by status, demand, planned, POs, production orders; tabs; drill-down), then Customer and Supplier; Item Groups | Any number on an overview opens the records behind it |
+| **3. GRN + inspection** | *Inspection required* on a GRN; stock status In inspection / Available; Inspections (accept / reject qty, rejected → purchase return); Stock Movements | Only inspected stock is usable by MRP and production |
+| **4. Transfers + shop floor** | Main Store → Shop Floor transfers; production takes material only from the Shop Floor | A production order cannot complete without shop-floor stock |
+| **5. Cutting + assembly orders** | One cutting order per raw material per FG order (parts and pieces, sheets / bars), due when the assembly starts; completing cutting adds cut parts, assembly adds the FG to the FG Store | SR130 × 500 = 1 assembly + 4 cutting orders |
+| **6. Quotation → Sales order → demand** | Costed quotation, *Accept* makes a sales order, MRP plans open sales orders | Customer Demand session removed |
+| **7. Invoicing** | Sales invoice (GST: CGST + SGST same state, IGST otherwise, by HSN / tax code), purchase invoice checked against PO and GRN, GST tax codes, payment terms | Both invoices post correct GST |
+| **8. Finance** | Automatic journal entries from invoices / payments / receipts, chart of accounts, supplier and customer ledgers with ageing, trial balance | Trial balance balances |
+| **9. Administration** | Approval rules (PO release above an amount → role) and requests, users, roles | A PO over the limit waits for approval |
+| **10. Home dashboard + Sales Order overview** | Process strip, KPIs, attention list; sales order chain quote → invoice with quoted vs actual cost; polish | Client walkthrough ready |
 
-The backend and the real data model are out of scope until the user starts that phase.
+The backend and the real data model are out of scope until the client approves the front end (§10).
 
 ---
 
@@ -430,8 +437,8 @@ a start date in the past) · **Session** one screen opened in a tab.
 
 - Follow the **Karpathy guidelines** skill (`.claude/skills/karpathy-guidelines/SKILL.md`): think
   before coding and state assumptions, simplicity first, surgical changes, and verifiable success criteria.
-- Build **phase by phase**. Show the result and wait for approval before the next phase.
-  Status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
+- Build **step by step** (§8). Show the result and wait for approval before the next step.
+  Current plan: step 1 done (lean menu, awaiting review). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
   panel and bulk release, Production / Purchase Orders, Data Import for BOM / demand / stock).
   Phase 2 extras done: record detail tabs (`?id=`, General + sub-grid tabs from entity `lines`, `Related ▾`),
   link cells between records, the BOM tree view (`features/mfg/bom.tsx`, `demo/bom.ts`), and the
@@ -441,14 +448,15 @@ a start date in the past) · **Session** one screen opened in a tab.
   Supplier Price Lists, Goods Receipts, Shipments, Transfers, Warehouses, all config-driven. Document lines share one
   `doc_lines` table. Status actions (entity `actions` → `api.send`) follow the rules in `demo/documents.ts` and
   live in the browser until refresh. Purchase Orders = earlier orders from the database + MRP releases (supplier = cheapest price).
-- **Client demo mode (`src/modules/demo.ts`, `DEMO_ONLY = true` on `main`):** the app shows only the MRP story:
-  Items, Data Import, Bills of Material, Customer Demand, Stock On Hand, MRP Run, Planned Orders, Production Orders,
-  Purchase Orders, Purchase Returns, Goods Receipts, Planning Cockpit. Hidden sessions stay in the code (their tabs, links and detail tabs
-  are hidden too). Set `DEMO_ONLY = false` to bring back the whole ERP. Branch `full-erp` is the snapshot from before.
+- **Menu scope (27-Dec-2026):** demo mode is gone; the menu is §5 (`src/modules/index.ts`). Screens for later live in
+  `src/modules/full-erp.ts`; their entities' detail tabs and links stay hidden (`isHiddenEntity` in `lib/registry.ts`).
+  Branch `full-erp` is the snapshot from before demo mode.
   Execution lives in `demo/planning.ts`: *Receive (GRN)* on a purchase order posts a goods receipt and adds stock;
   *Complete* on a production order issues its BOM components and adds the made item; *Close* follows;
   *Return leftover* on a received purchase order opens a purchase return, *Send back* takes it out of stock. A demand is
   *Ready to ship* once every order made for it is completed.
+- **Order of work (team decision, 27-Dec-2026):** finish the front end first, about 90% of all pages and UI, and
+  show it to the client. The data model and backend start only after the client approves the whole front end.
 - Prefer editing config (`modules/`, `entities/`, `mock/seed/`) over writing new components.
 - Keep `mockups/syncone-ui.html` as the visual source of truth. If the real app has to differ, say
   why and update this file.

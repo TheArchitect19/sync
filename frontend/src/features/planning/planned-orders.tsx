@@ -132,7 +132,7 @@ export function PlannedOrders() {
           items={s.items}
           onRelease={(id) => release([id])}
           onClose={() => setFocus(null)}
-          onOpenBom={() => open('mfg.bills-of-material')}
+          onOpenBom={() => open('master.bills-of-material')}
         />
       </div>
     </div>
