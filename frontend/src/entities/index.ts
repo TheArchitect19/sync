@@ -29,6 +29,7 @@ export interface TileDef {
   unit?: string // record field holding the unit of the sum (e.g. 'uom')
   where?: Record<string, string[]> // only rows whose field has one of these values
   tone?: 'ok' | 'warn' | 'bad' | 'info'
+  money?: boolean // the sum is an amount: shown as money
 }
 
 export interface EntityDef {
@@ -396,10 +397,10 @@ export const ENTITIES: Record<string, EntityDef> = {
     tiles: [
       { label: 'Open production orders', lines: 'Production orders', where: { status: ['Released'] }, tone: 'warn' },
       { label: 'Completed production', lines: 'Production orders', where: { status: ['Completed', 'Closed'] }, tone: 'ok' },
-      { label: 'Invoiced (with GST)', lines: 'Sales invoices', sum: 'total' },
-      { label: 'Still to collect', lines: 'Sales invoices', sum: 'outstanding', tone: 'warn' },
-      { label: 'Quoted margin', lines: 'Quoted vs actual', sum: 'quoted', where: { element: ['Margin'] }, tone: 'info' },
-      { label: 'Actual margin', lines: 'Quoted vs actual', sum: 'actual', where: { element: ['Margin'] }, tone: 'ok' },
+      { label: 'Invoiced (with GST)', lines: 'Sales invoices', sum: 'total', money: true },
+      { label: 'Still to collect', lines: 'Sales invoices', sum: 'outstanding', tone: 'warn', money: true },
+      { label: 'Quoted margin', lines: 'Quoted vs actual', sum: 'quoted', where: { element: ['Margin'] }, tone: 'info', money: true },
+      { label: 'Actual margin', lines: 'Quoted vs actual', sum: 'actual', where: { element: ['Margin'] }, tone: 'ok', money: true },
     ],
     lines: [
       { title: 'Lines', entity: 'sales_order_line', field: 'sales_order_no' },
@@ -946,8 +947,8 @@ export const ENTITIES: Record<string, EntityDef> = {
     key: 'party_code',
     label: 'party_name',
     tiles: [
-      { label: 'Open invoices', lines: 'Invoices', sum: 'outstanding', where: { status: ['Open', 'Part paid'] }, tone: 'warn' },
-      { label: 'Received', lines: 'Received', sum: 'amount', tone: 'ok' },
+      { label: 'Open invoices', lines: 'Invoices', sum: 'outstanding', where: { status: ['Open', 'Part paid'] }, tone: 'warn', money: true },
+      { label: 'Received', lines: 'Received', sum: 'amount', tone: 'ok', money: true },
     ],
     lines: [
       { title: 'Entries', entity: 'ledger_entry', field: 'party_code' },
@@ -977,8 +978,8 @@ export const ENTITIES: Record<string, EntityDef> = {
     key: 'party_code',
     label: 'party_name',
     tiles: [
-      { label: 'Open invoices', lines: 'Invoices', sum: 'outstanding', where: { status: ['Open', 'Part paid'] }, tone: 'warn' },
-      { label: 'Paid', lines: 'Paid', sum: 'amount', tone: 'ok' },
+      { label: 'Open invoices', lines: 'Invoices', sum: 'outstanding', where: { status: ['Open', 'Part paid'] }, tone: 'warn', money: true },
+      { label: 'Paid', lines: 'Paid', sum: 'amount', tone: 'ok', money: true },
     ],
     lines: [
       { title: 'Entries', entity: 'ledger_entry', field: 'party_code' },

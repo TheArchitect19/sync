@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { fetchRows } from '@/lib/db'
+import { fmtMoney } from '@/lib/format'
 import { byLength, footprint, netPerFg, pieceMeasure, runMrp, stdMeasure, wholePieces, type BomLine, type Demand, type Item, type PlannedOrder, type StockLine, type SupplierPrice } from './mrp'
 import { clean } from './nesting'
 import { FORMATS, checkBom, checkDemand, sheetRows, type BomRecord } from './import'
@@ -90,6 +91,7 @@ export interface Inspection {
 
 interface State {
   status: 'idle' | 'loading' | 'ready' | 'error'
+  source?: 'database' | 'sample' // sample: the demo database was not reachable
   error?: string
   items: Item[]
   bom: BomLine[]
@@ -176,7 +178,7 @@ export function loadPlanning() {
       const salesOrders = orders.map((o) => ({ ...o, lines: linesOf(o.no) }))
       set(
         {
-          status: 'ready', items, bom, stock, prices, suppliers, customers, warehouses: mergeWarehouses(warehouses), quotations, salesOrders,
+          status: 'ready', source: 'database', items, bom, stock, prices, suppliers, customers, warehouses: mergeWarehouses(warehouses), quotations, salesOrders,
           demand: demandOf(salesOrders), company, taxCodes, terms, accounts, roles, users, rules,
         },
         `Loaded ${items.length} items, ${bom.length} BOM lines, ${quotations.length} quotations and ${salesOrders.length} sales orders`,
@@ -184,7 +186,7 @@ export function loadPlanning() {
     },
     (e: Error) => {
       // No demo database (e.g. no .env.local): start from the built-in sample so the MRP can still be shown
-      set({ status: 'ready' }, `Demo database not reachable (${e.message})`)
+      set({ status: 'ready', source: 'sample' }, `Demo database not reachable (${e.message})`)
       planning.loadSample()
     },
   )
@@ -588,7 +590,7 @@ export const planning = {
       valid_until: v.valid_until || undefined, due_date: v.due_date || undefined, ...rates, status: 'Draft',
       lines: [{ item_code: v.item_code, qty, price: costing.price, costing }],
     }
-    set({ quotations: [...state.quotations, q] }, `${q.no}: ${qty} ${v.item_code} quoted to ${customer!.name} at ${costing.price} each`)
+    set({ quotations: [...state.quotations, q] }, `${q.no}: ${qty} ${v.item_code} quoted to ${customer!.name} at ${fmtMoney(costing.price)} each`)
     return q.no
   },
 
@@ -661,7 +663,8 @@ export const planning = {
       no, kind: 'Sales', party_code: customer?.code, party_name: so.customer_name, party_state: customer!.state!, supply, date,
       terms: customer?.payment_terms, due_date: dueOf(date, customer?.payment_terms, state.terms), order_no: soNo, status: 'Open', lines,
     }
-    const salesOrders = state.salesOrders.map((o) => (o === so ? { ...o, status: 'Shipped' as const } : o))
+    // The order keeps the price it was invoiced at (an order entered without a price gets one)
+    const salesOrders = state.salesOrders.map((o) => (o === so ? { ...o, status: 'Shipped' as const, lines: o.lines.map((l, i) => ({ ...l, price: lines[i].price })) } : o))
     set({ ...c.saved(), invoices: [...state.invoices, inv], salesOrders, demand: demandOf(salesOrders) }, `${no}: ${soNo} invoiced to ${so.customer_name} (${supply}), goods shipped`)
     return no
   },
@@ -714,7 +717,7 @@ export const planning = {
       no: nextNo(kind === 'Receipt' ? 'RC' : 'PY', state.settlements.map((y) => y.no)), kind, invoice_no: x.no, party_code: x.party_code,
       party_name: x.party_name, date, amount, reference: v.reference || undefined,
     }
-    set({ settlements: [...state.settlements, s] }, `${s.no}: ${amount} ${kind === 'Receipt' ? 'received from' : 'paid to'} ${x.party_name} against ${x.no}`)
+    set({ settlements: [...state.settlements, s] }, `${s.no}: ${fmtMoney(amount)} ${kind === 'Receipt' ? 'received from' : 'paid to'} ${x.party_name} against ${x.no}`)
     return s.no
   },
 

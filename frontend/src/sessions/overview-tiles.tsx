@@ -1,5 +1,5 @@
 import type { LinesDef, TileDef } from '@/entities'
-import { fmtNum } from '@/lib/format'
+import { fmtMoney, fmtNum } from '@/lib/format'
 import { cn } from '@/lib/cn'
 import { useLineRows } from './record-lines'
 
@@ -43,7 +43,7 @@ function Tile({ tile, line, row, record, onClick }: { tile: TileDef; line: Lines
     >
       <div className="text-xs text-muted">{tile.label}</div>
       <div className={cn('mt-0.5 text-xl font-semibold', value ? tile.tone && TONE[tile.tone] : 'text-faint')}>
-        {value === undefined ? '—' : fmtNum(value)}
+        {value === undefined ? '—' : tile.money ? fmtMoney(value) : fmtNum(value)}
         {unit && value !== undefined ? <small className="ml-1 text-xs font-normal text-faint">{unit}</small> : null}
       </div>
     </button>

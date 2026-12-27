@@ -6,6 +6,8 @@ import { total, type Costing, type Rates } from './costing'
 import { byLength, stdMeasure, type Item, type PlannedOrder } from './mrp'
 import { clean } from './nesting'
 
+const round2 = (n: number) => Math.round(n * 100) / 100
+
 export interface CostRow { element: string; quoted?: number; actual?: number; difference?: number; note: string }
 
 export function orderCost(input: {
@@ -39,7 +41,7 @@ export function orderCost(input: {
   const margin = input.invoiced !== undefined && cost !== undefined ? clean(input.invoiced - cost) : undefined
 
   const row = (element: string, q: number | undefined, a: number | undefined, note: string): CostRow => ({
-    element, quoted: q, actual: a, difference: q !== undefined && a !== undefined ? clean(a - q) : undefined, note,
+    element, quoted: q === undefined ? q : round2(q), actual: a === undefined ? a : round2(a), difference: q !== undefined && a !== undefined ? round2(a - q) : undefined, note,
   })
   return [
     row('Material', quoted?.material, material, 'Quoted: whole sheets / bars for the quoted quantity. Actual: material issued to completed cutting orders at the price paid; leftover stays in stock.'),

@@ -10,6 +10,10 @@ export interface HomeAlert { text: string; session: string; tone: 'bad' | 'warn'
 
 const OPEN = ['Open', 'Part paid']
 const sumOf = (rs: Row[], k: string) => rs.reduce((n, r) => n + (Number(r[k]) || 0), 0)
+const plural = (n: number, word: string) => `${fmtNum(n)} ${word}${n === 1 ? '' : 's'}`
+/** A KPI tile; its colour shows only when there is something to see. */
+const kpi = (id: string, label: string, n: number, session: string, tone?: HomeKpi['tone'], money = false): HomeKpi =>
+  ({ id, label, value: money ? fmtMoney(n) : fmtNum(n), session, tone: n ? tone : undefined })
 
 export function homeSummary(s: ReturnType<typeof planningState>, asOf: string) {
   const rows = (src: string) => planningRows(s, src) ?? []
@@ -25,28 +29,28 @@ export function homeSummary(s: ReturnType<typeof planningState>, asOf: string) {
   const shipped = of(sos, 'Shipped', 'Closed').length
 
   const steps: HomeStep[] = [
-    { title: 'Quotation', meta: `${quotes.length} quotations · ${of(quotes, 'Draft', 'Sent').length} open`, done: of(quotes, 'Accepted').length > 0, session: 'sales.quotations' },
+    { title: 'Quotation', meta: `${plural(quotes.length, 'quotation')} · ${of(quotes, 'Draft', 'Sent').length} open`, done: of(quotes, 'Accepted').length > 0, session: 'sales.quotations' },
     { title: 'Sales order', meta: `${of(sos, 'Confirmed').length} open · ${shipped} shipped`, done: sos.length > 0, session: 'sales.sales-orders' },
     { title: 'Run MRP', meta: !s.runs.length ? 'Not run yet' : s.stale ? `Out of date: ${s.stale}` : `Last run ${s.runs[0].at.slice(11)}`, done: ran, session: 'planning.mrp-run' },
-    { title: 'Release', meta: s.orders.length ? `${planned.length} planned orders to release` : 'Waiting for MRP', done: ran && planned.length === 0, session: 'planning.planned-orders' },
+    { title: 'Release', meta: s.orders.length ? `${plural(planned.length, 'planned order')} to release` : 'Waiting for MRP', done: ran && planned.length === 0, session: 'planning.planned-orders' },
     {
       title: 'Buy & receive', meta: `${of(pos, 'Awaiting approval').length} awaiting approval · ${of(pos, 'Released').length} to receive · ${of(ins, 'Pending').length} to inspect`,
       done: pos.length > 0 && !of(pos, 'Awaiting approval', 'Released').length && !of(ins, 'Pending').length, session: 'proc.purchase-orders',
     },
-    { title: 'Make', meta: `${of(mos, 'Released').length} open cutting / assembly orders`, done: mos.length > 0 && !of(mos, 'Released').length, session: 'mfg.production-orders' },
+    { title: 'Make', meta: `${plural(of(mos, 'Released').length, 'open cutting / assembly order')}`, done: mos.length > 0 && !of(mos, 'Released').length, session: 'mfg.production-orders' },
     { title: 'Invoice & ship', meta: `${ready.length} ready · ${shipped} shipped`, done: sis.length > 0 && !of(sos, 'Confirmed').length, session: 'inv.sales-invoices' },
-    { title: 'Paid', meta: receivable ? `${fmtMoney(receivable)} to collect` : `${sis.length} invoices`, done: sis.length > 0 && !receivable, session: 'fin.customer-ledger' },
+    { title: 'Paid', meta: receivable ? `${fmtMoney(receivable)} to collect` : plural(sis.length, 'invoice'), done: sis.length > 0 && !receivable, session: 'fin.customer-ledger' },
   ]
 
   const kpis: HomeKpi[] = [
-    { id: 'quotes', label: 'Quotations awaiting answer', value: fmtNum(of(quotes, 'Sent').length), session: 'sales.quotations' },
-    { id: 'orders', label: 'Open sales orders', value: fmtNum(of(sos, 'Confirmed').length), session: 'sales.sales-orders', tone: 'ok' },
-    { id: 'late', label: 'Late starts', value: fmtNum(late.length), session: 'planning.planned-orders', tone: 'bad' },
-    { id: 'approvals', label: 'Approvals pending', value: fmtNum(of(ars, 'Pending').length), session: 'admin.approval-requests', tone: 'warn' },
-    { id: 'inspections', label: 'Inspections pending', value: fmtNum(of(ins, 'Pending').length), session: 'wh.inspections', tone: 'warn' },
-    { id: 'production', label: 'Open production orders', value: fmtNum(of(mos, 'Released').length), session: 'mfg.production-orders' },
-    { id: 'receivable', label: 'To collect from customers', value: fmtMoney(receivable) || '0', session: 'fin.customer-ledger' },
-    { id: 'payable', label: 'To pay suppliers', value: fmtMoney(payable) || '0', session: 'fin.supplier-ledger' },
+    kpi('quotes', 'Quotations awaiting answer', of(quotes, 'Sent').length, 'sales.quotations'),
+    kpi('orders', 'Open sales orders', of(sos, 'Confirmed').length, 'sales.sales-orders', 'ok'),
+    kpi('late', 'Late starts', late.length, 'planning.planned-orders', 'bad'),
+    kpi('approvals', 'Approvals pending', of(ars, 'Pending').length, 'admin.approval-requests', 'warn'),
+    kpi('inspections', 'Inspections pending', of(ins, 'Pending').length, 'wh.inspections', 'warn'),
+    kpi('production', 'Open production orders', of(mos, 'Released').length, 'mfg.production-orders'),
+    kpi('receivable', 'To collect from customers', receivable, 'fin.customer-ledger', undefined, true),
+    kpi('payable', 'To pay suppliers', payable, 'fin.supplier-ledger', undefined, true),
   ]
 
   const alerts: HomeAlert[] = [
