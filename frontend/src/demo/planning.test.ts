@@ -287,4 +287,24 @@ describe('planning store', () => {
     expect(last('purchase_orders')).toMatchObject({ order_no: ar.doc_no, status: 'Released' })
     expect(rows('approval_requests').map((a) => [a.status, a.decided_by_name])).toEqual([['Rejected', 'Vikram'], ['Approved', 'Vikram']])
   })
+
+  it('sales order overview: production orders found through the pegs, quoted vs actual cost', () => {
+    expect(rows('production_orders').filter((o) => o.sales_order_no === 'SO-26-00001').length).toBeGreaterThanOrEqual(3)
+    const cost = (so: string, element: string) => rows('sales_order_costs').find((r) => r.sales_order_no === so && r.element === element)!
+    // SO-26-00001 (no quotation): cut 20 plate parts (0.2 sheet at 50) and 10 tubes of 600 (6 bars' worth at 20)
+    expect(cost('SO-26-00001', 'Material')).toMatchObject({ quoted: undefined, actual: 130 })
+    const quoted = rows('v_sales_orders').find((o) => o.quotation_no)!.no // from stock: nothing cut for it
+    expect(cost(String(quoted), 'Revenue')).toMatchObject({ quoted: 854, actual: 854 })
+    expect(cost(String(quoted), 'Margin')).toMatchObject({ quoted: 142.3, actual: undefined })
+  })
+
+  it('home: the RFQ → payment strip, KPIs and what needs attention', async () => {
+    const { homeSummary } = await import('./home')
+    const h = homeSummary(planningState(), '2099-12-31')
+    expect(h.steps.map((x) => x.title)).toEqual(['Quotation', 'Sales order', 'Run MRP', 'Release', 'Buy & receive', 'Make', 'Invoice & ship', 'Paid'])
+    expect(h.steps.find((x) => x.title === 'Quotation')!.done).toBe(true)
+    expect(h.kpis.find((k) => k.id === 'approvals')!.value).toBe('0')
+    expect(h.kpis.find((k) => k.id === 'payable')!.value).toMatch(/236/)
+    expect(h.alerts.every((a) => a.session && a.text)).toBe(true)
+  })
 })

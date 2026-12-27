@@ -9,6 +9,7 @@ import { groupRows } from './item-groups'
 import { onHandOf, statusOf, stockChange, type Movement, type StockStatus } from './stock'
 import { SEED_WAREHOUSES, mergeWarehouses, warehouseFor, type Warehouse } from './warehouses'
 import { costQuote, total, type Costing, type Rates } from './costing'
+import { orderCost } from './order-cost'
 import { ruleFor, type ApprovalRequest, type ApprovalRule, type Role, type User } from './approvals'
 import { ageing, journal, settled, trialBalance, type Account, type Settlement } from './ledger'
 import { dueOf, invoiceLine, invoiceTotals, matchNote, supplyOf, type Company, type Invoice, type PaymentTerm, type TaxCode } from './invoices'
@@ -826,6 +827,14 @@ export function planningForm(s: State, source: string): CreateForm | undefined {
   }
 }
 
+/** The sales order a planned order is for: follow its pegs up to the demand (id = sales order no, or no/line). */
+function salesOrderOf(s: State, peg: string) {
+  let id = peg
+  for (let o = s.orders.find((x) => x.id === id); o; o = s.orders.find((x) => x.id === id)) id = o.peg
+  const no = id.split('/')[0]
+  return s.salesOrders.some((so) => so.no === no) ? no : undefined
+}
+
 const roleName = (code: string) => state.roles.find((r) => r.code === code)?.name ?? code
 
 /** A typed form value as a number, or undefined when left empty. */
@@ -911,6 +920,24 @@ export function planningRows(s: State, source: string): Row[] | undefined {
         ...o, items: lines.map((l) => l.item_code).join(', '), amount: total(lines.map((l) => (l.price == null ? undefined : l.qty * l.price))),
         invoice_no: s.invoices.find((x) => x.kind === 'Sales' && x.order_no === o.no)?.no,
       }))
+    case 'sales_order_costs': {
+      // Price paid per standard piece: the last supplier invoice, else the purchase order, else the cheapest price
+      const lastOf = <T,>(xs: T[]) => xs[xs.length - 1]
+      const paid = (code: string) =>
+        lastOf(s.invoices.filter((x) => x.kind === 'Purchase').flatMap((x) => x.lines).filter((l) => l.item_code === code))?.price ??
+        lastOf(s.orders.filter((o) => o.kind === 'Purchase' && o.status !== 'Planned' && o.item_code === code))?.price ??
+        s.prices.find((p) => p.item_code === code)?.price
+      return s.salesOrders.flatMap((so) => {
+        const quote = s.quotations.find((q) => q.no === so.quotation_no)
+        const cuts = s.orders.filter((o) => o.operation === 'Cutting' && ['Completed', 'Closed'].includes(o.status) && salesOrderOf(s, o.peg) === so.no)
+        const invoices = s.invoices.filter((x) => x.kind === 'Sales' && x.order_no === so.no)
+        return orderCost({
+          quoted: quote?.lines.length === 1 ? quote.lines[0].costing : undefined, rates: quote && ratesOf(quote), cuts, items: s.items, pricePerPiece: paid,
+          quotedAmount: total(so.lines.map((l) => (l.price == null ? undefined : l.qty * l.price))),
+          invoiced: invoices.length ? invoiceTotals(invoices.flatMap((x) => x.lines)).taxable : undefined,
+        }).map((r) => ({ ...r, id: `${so.no}-${r.element}`, sales_order_no: so.no }))
+      })
+    }
     case 'sales_invoices':
     case 'purchase_invoices':
       return s.invoices.filter((x) => x.kind === (source === 'sales_invoices' ? 'Sales' : 'Purchase')).map((x) => {
@@ -1001,7 +1028,7 @@ export function planningRows(s: State, source: string): Row[] | undefined {
     case 'production_orders':
       return released('Production').map((o) => ({
         ...o, planned_order: o.id, lines_count: o.lines?.length ?? 0, std_uom: isCutting(o) ? pieceUnit(itemOf.get(o.item_code)) : undefined,
-        for_order: s.orders.find((p) => p.id === o.peg)?.order_no,
+        for_order: s.orders.find((p) => p.id === o.peg)?.order_no, sales_order_no: salesOrderOf(s, o.peg),
       }))
     case 'production_order_lines':
       return released('Production').flatMap((o) =>
@@ -1106,7 +1133,7 @@ export const PLANNING_SOURCES = new Set([
   'suppliers', 'customers', 'v_supplier_prices', 'item_groups', 'inspections', 'stock_movements',
   'warehouses', 'transfers', 'transfer_lines', 'v_quotations', 'quotation_lines', 'v_sales_orders', 'sales_order_lines',
   'sales_invoices', 'sales_invoice_lines', 'purchase_invoices', 'purchase_invoice_lines', 'tax_codes', 'payment_terms',
-  'roles', 'users', 'approval_rules', 'approval_requests',
+  'roles', 'users', 'approval_rules', 'approval_requests', 'sales_order_costs',
   'receipts', 'payments', 'journal_entries', 'journal_lines', 'trial_balance', 'accounts', 'customer_ledger', 'supplier_ledger', 'ledger_entries',
 ])
 

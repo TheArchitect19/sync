@@ -147,10 +147,11 @@ font is 13 px.
 
 - **Tags / statuses:** coloured pills by meaning: `info` Planned/Draft, `warn` Open/Pending,
   `ok` Released/Done/Valid, `bad` Late/Blocked/Error, `neutral` Make/Buy and other types.
-- **Planning Cockpit (dashboard):** a **5-step process strip** (BOM → Inventory → Demand → Run MRP →
-  Release). Each step shows ✓ done / **NEXT STEP** (accent ring) / to-do. Below it are KPI tiles
-  (click → filtered list), "Needs your attention" (exceptions, out-of-date) and "Recent activity".
-  Every module dashboard follows this shape.
+- **Home dashboard** (`features/home/dashboard.tsx`, numbers from `demo/home.ts`): an **8-step process strip**
+  (Quotation → Sales order → Run MRP → Release → Buy & receive → Make → Invoice & ship → Paid). Each step shows ✓ done /
+  **NEXT STEP** (accent ring) / to-do. Below it are 8 KPI tiles (click → the session), "Needs your attention" (MRP out
+  of date, late starts, blocked purchase invoices, overdue customer invoices, approvals and inspections pending, orders
+  ready to invoice) and "Recent activity". Every module dashboard follows this shape.
 - **Process run (worksheet):** parameters form, a big primary button, an animated phase list
   (✓ / spinner / grey), a result summary, a "Review …" button, and run history.
 - **Import wizard:** drop zone (xlsx/csv), expected columns, "Use sample file" and "Download
@@ -259,7 +260,7 @@ frontend/
       shell/      app-shell, top-bar, module-rail, menu-flyout, session-tabs, status-bar, command-palette
     sessions/     session-view.tsx (type → page), list, detail, dashboard, settings and placeholder sessions
     features/     custom sessions (type 'custom'), registered in features/index.ts:
-                  planning/ (cockpit, mrp-run, planned-orders + order-panel, parts), tools/ (data-import)
+                  home/ (dashboard), planning/ (mrp-run, planned-orders + order-panel, parts), mfg/ (bom), tools/ (data-import)
     demo/         MRP demo module: mrp.ts, import.ts, planning.ts (+ *.test.ts)
 ```
 
@@ -362,6 +363,12 @@ interface EntityDef {
   purchase order *Awaiting approval* when a rule applies and opens an approval request (`AR-26-00001`); it cannot be
   received or printed, but MRP counts it as supply. *Approve* releases it; *Reject* sends its lines back to Planned (no
   number). There is no sign-in yet, so the decider is chosen from the users with the rule's role (checked).
+  **Sales order overview** (config only): tiles (open / completed production, invoiced, still to collect, quoted and
+  actual margin) and tabs for the whole chain: lines, quotation, demand, production orders (found by following the
+  planned orders' pegs to the order, `salesOrderOf`), sales invoices and **Quoted vs actual** (`demo/order-cost.ts`):
+  material quoted (whole pieces for the quoted quantity) vs issued to the order's completed cutting orders at the price
+  paid (last supplier invoice, else PO, else cheapest price), fabrication at the quoted rate on the actual weight,
+  overhead %, cost, revenue (quoted vs invoiced) and margin.
   Tests: `pnpm test` (Vitest) covers engine, checks and store.
 - **Business rules never live in components.** They belong in `src/demo/` now and the real API later.
 - `can(capability)` is added with the first gated action (returns `true` until auth exists).
@@ -502,8 +509,8 @@ a start date in the past) · **Session** one screen opened in a tab.
 - Build **step by step** (§8). Show the result and wait for approval before the next step.
   Current plan: step 1 done (lean menu), step 2 done (overview screens), step 3 done (GRN + inspection), step 4 done (transfers + shop floor), step 5 done (cutting + assembly orders), step 6 done (costed quotation → sales order → demand),
   step 7 done (invoicing with GST), step 8 done (finance: automatic journal entries, receipts / payments, ledgers with
-  ageing, trial balance), step 9 done (users, roles, approval rules and requests; awaiting review; needs
-  `pnpm db:setup` once for the new seed tables and columns). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
+  ageing, trial balance), step 9 done (users, roles, approval rules and requests), step 10 done (home dashboard,
+  sales order overview with quoted vs actual cost; awaiting review). Run `pnpm db:setup` once for the seed of steps 6–9. Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
   panel and bulk release, Production / Purchase Orders, Data Import for BOM / demand / stock).
   Phase 2 extras done: record detail tabs (`?id=`, General + sub-grid tabs from entity `lines`, `Related ▾`),
   link cells between records, the BOM tree view (`features/mfg/bom.tsx`, `demo/bom.ts`), and the
