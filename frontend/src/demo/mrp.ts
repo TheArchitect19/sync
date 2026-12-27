@@ -1,6 +1,6 @@
 // MRP engine for the demo (root CLAUDE.md §6.4). Pure: no state, no UI. Sizes in mm.
 // Demand -> production orders level by level (sub-assemblies first) -> raw material totals -> purchases.
-import { clean, nestLengths, sheetsFor, type Pattern } from './nesting'
+import { clean, nestLengths, plateLayouts, type Pattern, type PlatePart, type SheetLayout } from './nesting'
 
 export interface Item {
   code: string
@@ -70,6 +70,8 @@ export interface PlannedOrder {
   buy?: BuyPiece[] // purchase: what goes to the supplier
   patterns?: Pattern[] // purchase by length: how the new bars are cut
   offcut?: number // purchase by length: mm left in the new bars (goes to stock)
+  layouts?: SheetLayout[] // purchase by sheet: how each part is laid out on the sheet (no gap)
+  sheets?: number // purchase by sheet: sheets needed after stock, before rounding up
   supplier_code?: string
   supplier_name?: string
   price?: number // per standard piece
@@ -109,6 +111,16 @@ export const netPerFg = (l: BomLine) => clean(footprint(l) * Number(l.qty_per))
 export const stdMeasure = (m: Pick<Item, 'std_length' | 'std_width'>, length: boolean) =>
   Number(m.std_length ?? 0) * (length ? 1 : Number(m.std_width ?? 0))
 
+/** Adds pieces of one plate part (merged when the part is on several orders). */
+function addPart(parts: PlatePart[], l: BomLine, pieces: number) {
+  const p = parts.find((x) => x.part === l.component_code)
+  if (p) p.pieces = clean(p.pieces + pieces)
+  else {
+    const ca = Number(l.cut_allowance ?? 0)
+    parts.push({ part: l.component_code, length: Number(l.length) + ca, width: Number(l.width) + ca, pieces })
+  }
+}
+
 /** mm² / mm a purchase line delivers. */
 export const pieceMeasure = (p: BuyPiece) => clean(p.count * p.length * (p.width ?? 1))
 
@@ -128,7 +140,7 @@ export function runMrp({ items, bom, stock, demand, prices, released, today, fir
   let seq = firstId
   const nextId = () => `PL-${String(seq++).padStart(4, '0')}`
   // Raw material needed, per material: total, the pieces (for nesting), earliest date and the orders it serves
-  const needs = new Map<string, { gross: number; pieces: number[]; due: string; pegs: string[]; length: boolean; thickness: number | null }>()
+  const needs = new Map<string, { gross: number; pieces: number[]; parts: PlatePart[]; due: string; pegs: string[]; length: boolean; thickness: number | null }>()
 
   const plan = (code: string, gross: number, due: string, peg: string, level: number) => {
     const item = itemOf.get(code)!
@@ -162,9 +174,10 @@ export function runMrp({ items, bom, stock, demand, prices, released, today, fir
       const actual = clean(toCut * footprint(l))
       order.lines!.push({ ...base, from_stock: fromParts, net_per_fg: netPerFg(l), actual, uom: byLength(l) ? 'mm' : 'mm²' })
       if (toCut <= 0) continue
-      const need = needs.get(l.material) ?? { gross: 0, pieces: [], due: start, pegs: [], length: byLength(l), thickness: l.thickness ?? null }
+      const need = needs.get(l.material) ?? { gross: 0, pieces: [], parts: [], due: start, pegs: [], length: byLength(l), thickness: l.thickness ?? null }
       need.gross = clean(need.gross + actual)
       if (need.length) for (let i = 0; i < toCut; i++) need.pieces.push(footprint(l))
+      else addPart(need.parts, l, toCut)
       if (start < need.due) need.due = start
       if (!need.pegs.includes(order.id)) need.pegs.push(order.id)
       needs.set(l.material, need)
@@ -182,7 +195,7 @@ export function runMrp({ items, bom, stock, demand, prices, released, today, fir
     const thickness = m.std_thickness ?? need.thickness
     const onHand = available.get(code) ?? 0
     const std = stdMeasure(m, need.length)
-    let order: Pick<PlannedOrder, 'gross' | 'from_stock' | 'qty' | 'buy' | 'patterns' | 'offcut'>
+    let order: Pick<PlannedOrder, 'gross' | 'from_stock' | 'qty' | 'buy' | 'patterns' | 'offcut' | 'layouts' | 'sheets'>
 
     if (!(std > 0)) {
       order = { gross: need.gross, from_stock: 0, qty: need.gross, buy: [] } // shown with an exception below
@@ -196,13 +209,15 @@ export function runMrp({ items, bom, stock, demand, prices, released, today, fir
       const buy: BuyPiece[] = n.full ? [{ thickness, width: null, length: std, count: n.full }] : []
       order = { gross, from_stock: n.fromStock, qty: clean(gross - n.fromStock), buy, patterns: n.patterns, offcut: n.offcut }
     } else {
+      // sheets by layout (no gap); stock (total mm²) counts as part sheets
+      const { layouts, sheets: needed } = plateLayouts(need.parts, Number(m.std_length), Number(m.std_width))
       const fromStock = take(code, need.gross)
-      const net = clean(need.gross - fromStock)
-      const sheets = sheetsFor(net, Number(m.std_length), Number(m.std_width))
-      const buy: BuyPiece[] = sheets ? [{ thickness, width: Number(m.std_width), length: Number(m.std_length), count: sheets }] : []
-      order = { gross: need.gross, from_stock: fromStock, qty: net, buy }
+      const sheets = Math.max(0, clean(needed - fromStock / std))
+      const count = Math.ceil(sheets)
+      const buy: BuyPiece[] = count ? [{ thickness, width: Number(m.std_width), length: Number(m.std_length), count }] : []
+      order = { gross: need.gross, from_stock: fromStock, qty: clean(need.gross - fromStock), buy, layouts, sheets }
     }
-    if (order.qty <= 0) continue
+    if (order.qty <= 0 && !order.buy?.length) continue
 
     purchases.push({
       id: '', kind: 'Purchase', item_code: code, description: m.description, uom: m.uom, level: -1, lead_time_days: lead,

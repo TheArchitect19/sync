@@ -11,7 +11,7 @@ export const FORMATS: Record<ImportKind, { label: string; columns: string[]; eff
     effect:
       'One row per finished good (Level 0), then its parts (Level 1, 2, …); a row belongs to the nearest row above it with one level less. ' +
       'Parts = the raw material a part is cut from; leave it empty for a sub-assembly. Width empty or 1 = tube / section, bought by length; ' +
-      'otherwise a plate, bought by area. Std length / width / thickness = the size the supplier sells (only whole pieces are bought). ' +
+      'otherwise a plate, bought by laying each part out on the standard sheet with no gap. Std length / width / thickness = the size the supplier sells (only whole pieces are bought). ' +
       'Wastage is not used: leftover material goes to stock. ' +
       'Cut allowance (mm per cut) and Lead time are optional. Replaces the structure of every finished good in the file.',
   },

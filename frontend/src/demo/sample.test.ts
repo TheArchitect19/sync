@@ -17,7 +17,7 @@ describe('sample data', () => {
     expect(run).toMatchObject({ production: 1, purchase: 4, exceptions: 0 })
     const pl12 = planningState().orders.find((o) => o.item_code === 'pl12')!
     expect(pl12).toMatchObject({ qty: 52267500, supplier_code: 'S-2001' })
-    expect(pl12.buy!.map((b) => [b.count, b.length, b.width])).toEqual([[14, 3000, 1250]])
+    expect(pl12.buy!.map((b) => [b.count, b.length, b.width])).toEqual([[15, 3000, 1250]]) // 14.07 sheets by layout, no gap
   })
 
   it('adds a demand line for a finished good, with the same checks as the upload', async () => {

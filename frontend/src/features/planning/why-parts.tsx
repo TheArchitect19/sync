@@ -49,15 +49,31 @@ export function HowBought({ order, material }: { order: PlannedOrder; material?:
       </div>
     )
   const sheet = Number(material?.std_length) * Number(material?.std_width)
+  const two = (n: number) => fmtNum(Math.round(n * 100) / 100)
   return (
     <div className={box}>
-      <div className={row}>
-        <span>Standard sheet</span>
-        <b>{fmtNum(material?.std_length)} × {fmtNum(material?.std_width)} = {fmtNum(sheet)} mm²</b>
+      <div className={`${row} bg-canvas text-muted`}>
+        Parts laid out on a {fmtNum(material?.std_length)} × {fmtNum(material?.std_width)} sheet, no gap
       </div>
+      {(order.layouts ?? []).map((l) => (
+        <div key={l.part} className={row}>
+          <span>
+            <b>{l.part}</b> · {fmtNum(l.pieces)} pcs
+            <br />
+            <small className="text-faint">{fmtNum(l.length)} × {fmtNum(l.width)} · {l.across} × {l.down} = {fmtNum(l.perSheet)} per sheet</small>
+          </span>
+          <b>{two(l.sheets)} sheets</b>
+        </div>
+      ))}
+      {order.from_stock > 0 && (
+        <div className={row}>
+          <span>Stock covers</span>
+          <b>−{two(order.from_stock / sheet)} sheets</b>
+        </div>
+      )}
       <div className={row}>
-        <span>Net ÷ sheet (rounded up)</span>
-        <b>{fmtNum(Math.round((order.qty / sheet) * 10000) / 10000)} sheets</b>
+        <span>Sheets needed (rounded up)</span>
+        <b>{two(order.sheets ?? 0)} sheets</b>
       </div>
       {(order.buy ?? []).map((p, i) => (
         <div key={i} className={row}>

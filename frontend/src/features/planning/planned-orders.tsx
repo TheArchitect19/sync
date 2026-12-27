@@ -80,7 +80,7 @@ export function PlannedOrders() {
     <div className="flex h-full flex-col">
       <PageHeader
         title="Planned Orders"
-        subtitle={`${last.id} · ${last.at} · Plan MAIN · Plates by area, tubes by nesting`}
+        subtitle={`${last.id} · ${last.at} · Plan MAIN · Plates by sheet layout, tubes by nesting`}
         actions={<Button onClick={() => open('planning.mrp-run')}><RefreshCw /> Re-run MRP</Button>}
       />
       <StaleBanner why={s.stale} onRun={() => open('planning.mrp-run')} />
