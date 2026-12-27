@@ -33,6 +33,9 @@ const TABLES: Record<string, unknown[]> = {
     ['2210', 'Output CGST', 'Liability', 'cgst_output'], ['2220', 'Output SGST', 'Liability', 'sgst_output'], ['2230', 'Output IGST', 'Liability', 'igst_output'],
     ['4000', 'Sales', 'Income', 'sales'], ['5000', 'Purchases', 'Expense', 'purchases'],
   ].map(([code, name, type, role]) => ({ code, name, type, role })),
+  roles: [{ code: 'PURCHASE', name: 'Purchase manager' }, { code: 'PLANNER', name: 'Planner' }],
+  users: [{ code: 'U-1', name: 'Vikram', role: 'PURCHASE' }, { code: 'U-2', name: 'Neha', role: 'PLANNER' }],
+  approval_rules: [{ code: 'AP-1', doc_type: 'Purchase order', min_amount: 1000, role: 'PURCHASE', status: 'Active' }], // the small POs above stay below
   warehouses: [{ code: 'WH', name: 'Old store' }], // the seed adds Main Store (receiving), Shop Floor and FG Store
 }
 vi.mock('@/lib/db', () => ({ fetchRows: async (t: string) => TABLES[t] }))
@@ -55,7 +58,7 @@ describe('planning store', () => {
     expect(buy('T').buy!.map((b) => [b.count, b.length])).toEqual([[10, 1000]])
 
     const assembly = planned.find((o) => o.operation === 'Assembly')!
-    expect(planning.release([assembly.id, ...planned.filter((o) => o.kind === 'Purchase').map((o) => o.id)])).toEqual({ Production: 3, Purchase: 1 }) // cutting goes with its assembly
+    expect(planning.release([assembly.id, ...planned.filter((o) => o.kind === 'Purchase').map((o) => o.id)])).toEqual({ Production: 3, Purchase: 1, Waiting: 0 }) // cutting goes with its assembly; 250 is below the approval limit
     const mo = planningState().orders.find((o) => o.id === assembly.id)!.order_no
     expect(rows('production_orders').map((o) => [o.operation, o.item_code, o.qty, o.std_count, o.std_uom, o.for_order])).toEqual([
       ['Cutting', 'PL', 20, 1, 'sheets', mo], ['Cutting', 'T', 10, 10, 'bars', mo], ['Assembly', 'FG-1', 10, undefined, undefined, undefined],
@@ -255,5 +258,33 @@ describe('planning store', () => {
     expect(tb.find((r) => r.code === '2100')).toMatchObject({ balance_cr: 236 })
     expect(tb[tb.length - 1]).toMatchObject({ code: 'Total', status: 'Balanced' })
     expect(rows('accounts').find((a) => a.code === '4000')).toMatchObject({ balance: -854 })
+  })
+
+  it('a purchase order above the approval limit waits; reject sends it back to Planned, approve releases it', async () => {
+    const { act } = await import('./planning')
+    planning.importDemand([{ id: 'D9', customer_name: 'Acme', item_code: 'FG-1', qty: 100, due_date: '2099-09-30' }])
+    planning.runMrp()
+    const planned = () => planningState().orders.filter((o) => o.status === 'Planned').map((o) => o.id)
+    const buys = planningState().orders.filter((o) => o.status === 'Planned' && o.kind === 'Purchase').map((o) => o.id)
+    expect(planning.release(planned())).toMatchObject({ Purchase: 1, Waiting: 1 })
+
+    const po = last('purchase_orders')
+    expect(po).toMatchObject({ status: 'Awaiting approval' })
+    expect(Number(po.amount)).toBeGreaterThan(1000)
+    expect(() => planning.receive(String(po.order_no))).toThrow(/cannot be received while it is Awaiting approval/)
+    planning.runMrp()
+    expect(planned()).toEqual([]) // waiting for approval counts as supply: nothing bought twice
+
+    let ar = last('approval_requests')
+    expect(ar).toMatchObject({ doc_no: po.order_no, rule: 'AP-1', role: 'PURCHASE', role_name: 'Purchase manager', status: 'Pending', amount: po.amount })
+    expect(() => act('approval_requests', ar, 'reject', { user: 'U-2' })).toThrow('Neha cannot decide: it needs the role Purchase manager')
+    expect(act('approval_requests', ar, 'reject', { user: 'U-1', remark: 'Check the price' }).status).toBe('Rejected')
+    expect(planningState().orders.filter((o) => buys.includes(o.id)).map((o) => [o.status, o.order_no])).toEqual(buys.map(() => ['Planned', undefined]))
+
+    planning.release(buys)
+    ar = last('approval_requests')
+    expect(act('approval_requests', ar, 'approve', { user: 'U-1' }).status).toBe('Approved')
+    expect(last('purchase_orders')).toMatchObject({ order_no: ar.doc_no, status: 'Released' })
+    expect(rows('approval_requests').map((a) => [a.status, a.decided_by_name])).toEqual([['Rejected', 'Vikram'], ['Approved', 'Vikram']])
   })
 })

@@ -61,4 +61,15 @@ describe('sample data', () => {
     expect(planningState().bom).toHaveLength(7)
     expect(planningState().demand.filter((d) => d.customer_ref === 'DEM-001')).toHaveLength(1)
   })
+
+  it('SR130 purchase orders wait for approval: plates for the purchase manager, tube (over 25,00,000) for the director', async () => {
+    const { planningRows } = await import('./planning')
+    planning.runMrp()
+    const n = planning.release(planningState().orders.filter((o) => o.status === 'Planned').map((o) => o.id))
+    expect(n).toMatchObject({ Purchase: 2, Waiting: 2 })
+    // 700 beams by now (500 + the 200 added above)
+    expect(planningRows(planningState(), 'approval_requests')!.map((a) => [a.party_name, a.amount, a.role])).toEqual([
+      ['Test Tube Supplier', 5515400, 'DIRECTOR'], ['Test Plate Supplier', 1386000, 'PURCHASE'],
+    ])
+  })
 })

@@ -68,7 +68,7 @@ export interface PlannedOrder {
   due_date: string // needed by
   peg: string // demand id, parent planned order id (cutting: its assembly), or (purchase) the cutting orders it serves
   exception: string
-  status: 'Planned' | 'Released' | 'Received' | 'Completed' | 'Closed' // Received: purchase; Completed / Closed: production
+  status: 'Planned' | 'Awaiting approval' | 'Released' | 'Received' | 'Completed' | 'Closed' // Awaiting approval / Received: purchase; Completed / Closed: production
   order_no?: string
   lines?: OrderLine[] // assembly: parts (pieces) and sub-assemblies; cutting: the parts cut from its material
   std_count?: number // cutting: whole standard sheets / bars its parts are cut from (layout / nesting)

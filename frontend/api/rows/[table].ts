@@ -7,7 +7,7 @@ import pg from 'pg'
 // Read only: an allow-list of tables, and every query runs in a read-only transaction.
 
 const TABLES = new Set([
-  'accounts', 'company', 'tax_codes', 'payment_terms', 'items', 'stock', 'bom_lines', 'customers', 'suppliers', 'warehouses', 'transfers',
+  'roles', 'users', 'approval_rules', 'accounts', 'company', 'tax_codes', 'payment_terms', 'items', 'stock', 'bom_lines', 'customers', 'suppliers', 'warehouses', 'transfers',
   'v_stock', 'v_bom_lines', 'v_supplier_prices', 'v_doc_lines', 'v_quotations', 'v_sales_orders',
   'v_purchase_requisitions', 'v_purchase_orders', 'v_goods_receipts', 'v_shipments',
 ])

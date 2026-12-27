@@ -26,7 +26,7 @@ export function OrderStatus({ order }: { order: PlannedOrder }) {
   if (order.status !== 'Planned')
     return (
       <span className="inline-flex items-center gap-2">
-        <Tag tone="ok">
+        <Tag tone={order.status === 'Awaiting approval' ? 'warn' : 'ok'}>
           <CircleCheck className="size-3" /> {order.status}
         </Tag>
         <span className="font-mono text-[11.5px] text-faint">{order.order_no}</span>

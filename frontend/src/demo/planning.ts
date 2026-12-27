@@ -4,11 +4,12 @@ import { byLength, footprint, netPerFg, pieceMeasure, runMrp, stdMeasure, wholeP
 import { clean } from './nesting'
 import { FORMATS, checkBom, checkDemand, sheetRows, type BomRecord } from './import'
 import { printPurchaseOrder } from './po-document'
-import { SAMPLE_ACCOUNTS, SAMPLE_BOM, SAMPLE_COMPANY, SAMPLE_CUSTOMERS, SAMPLE_DEMAND, SAMPLE_ITEM_TAX, SAMPLE_PRICES, SAMPLE_SUPPLIERS, SAMPLE_TAX_CODES, SAMPLE_TERMS, SAMPLE_WEIGHTS } from './sample'
+import { SAMPLE_ACCOUNTS, SAMPLE_BOM, SAMPLE_COMPANY, SAMPLE_CUSTOMERS, SAMPLE_DEMAND, SAMPLE_ITEM_TAX, SAMPLE_PRICES, SAMPLE_ROLES, SAMPLE_RULES, SAMPLE_SUPPLIERS, SAMPLE_USERS, SAMPLE_TAX_CODES, SAMPLE_TERMS, SAMPLE_WEIGHTS } from './sample'
 import { groupRows } from './item-groups'
 import { onHandOf, statusOf, stockChange, type Movement, type StockStatus } from './stock'
 import { SEED_WAREHOUSES, mergeWarehouses, warehouseFor, type Warehouse } from './warehouses'
 import { costQuote, total, type Costing, type Rates } from './costing'
+import { ruleFor, type ApprovalRequest, type ApprovalRule, type Role, type User } from './approvals'
 import { ageing, journal, settled, trialBalance, type Account, type Settlement } from './ledger'
 import { dueOf, invoiceLine, invoiceTotals, matchNote, supplyOf, type Company, type Invoice, type PaymentTerm, type TaxCode } from './invoices'
 
@@ -98,6 +99,10 @@ interface State {
   invoices: Invoice[] // sales and purchase invoices posted here
   settlements: Settlement[] // receipts and payments against invoices
   accounts: Account[]
+  roles: Role[]
+  users: User[]
+  rules: ApprovalRule[]
+  approvals: ApprovalRequest[]
   company?: Company
   taxCodes: TaxCode[]
   terms: PaymentTerm[]
@@ -116,7 +121,7 @@ interface State {
   log: { at: string; text: string }[]
 }
 
-const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], quotations: [], salesOrders: [], invoices: [], settlements: [], accounts: [], taxCodes: [], terms: [], orders: [], receipts: [], inspections: [], movements: [], transfers: [], warehouses: [], returns: [], prices: [], suppliers: [], customers: [], runs: [], stale: null, log: [] }
+const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], quotations: [], salesOrders: [], invoices: [], settlements: [], accounts: [], roles: [], users: [], rules: [], approvals: [], taxCodes: [], terms: [], orders: [], receipts: [], inspections: [], movements: [], transfers: [], warehouses: [], returns: [], prices: [], suppliers: [], customers: [], runs: [], stale: null, log: [] }
 let state: State = EMPTY
 const seq = { planned: 0, MO: 0, PO: 0, GR: 0, IN: 0, RT: 0, TR: 0, run: 0 }
 const listeners = new Set<() => void>()
@@ -155,8 +160,11 @@ export function loadPlanning() {
     fetchRows<TaxCode>('tax_codes', 'code'),
     fetchRows<PaymentTerm>('payment_terms', 'days'),
     fetchRows<Account>('accounts', 'code'),
+    fetchRows<Role>('roles', 'code'),
+    fetchRows<User>('users', 'code'),
+    fetchRows<ApprovalRule>('approval_rules', 'code'),
   ]).then(
-    ([items, bom, stock, prices, suppliers, customers, warehouses, quotes, orders, docLines, [company], taxCodes, terms, accounts]) => {
+    ([items, bom, stock, prices, suppliers, customers, warehouses, quotes, orders, docLines, [company], taxCodes, terms, accounts, roles, users, rules]) => {
       const linesOf = (no: string) => docLines.filter((l) => l.doc_no === no)
         .map((l) => ({ item_code: String(l.item_code), qty: Number(l.qty), price: l.price == null ? undefined : Number(l.price) }))
       // A quotation's costing is worked out once, as at loading (what it cost when it was quoted)
@@ -168,7 +176,7 @@ export function loadPlanning() {
       set(
         {
           status: 'ready', items, bom, stock, prices, suppliers, customers, warehouses: mergeWarehouses(warehouses), quotations, salesOrders,
-          demand: demandOf(salesOrders), company, taxCodes, terms, accounts,
+          demand: demandOf(salesOrders), company, taxCodes, terms, accounts, roles, users, rules,
         },
         `Loaded ${items.length} items, ${bom.length} BOM lines, ${quotations.length} quotations and ${salesOrders.length} sales orders`,
       )
@@ -263,7 +271,7 @@ const returned = (code: string, poNo?: string) =>
 export const planning = {
   runMrp(): Run {
     const kept = state.orders.filter((o) => o.status !== 'Planned') // released, received, completed, closed
-    const released = kept.filter((o) => o.status === 'Released') // not arrived yet: counts as supply
+    const released = kept.filter((o) => o.status === 'Released' || o.status === 'Awaiting approval') // not arrived yet: counts as supply
     const stock = state.stock.filter((s) => statusOf(s) !== 'Rejected') // in inspection counts as incoming supply
     const planned = runMrp({ ...state, stock, released, today: today(), firstId: seq.planned + 1 })
     seq.planned += planned.length
@@ -281,7 +289,7 @@ export const planning = {
 
   /**
    * Planned -> released. One production order (MO-) per planned production; an assembly takes its cutting orders
-   * with it. One purchase order (PO-) per supplier.
+   * with it. One purchase order (PO-) per supplier; a PO above an approval rule's amount waits for approval instead.
    */
   release(ids: string[]) {
     const year = today().slice(2, 4)
@@ -304,8 +312,43 @@ export const planning = {
       }
       return { ...o, status: 'Released' as const, order_no: no }
     })
-    set({ orders }, `Released ${count.Production} production and ${count.Purchase} purchase order(s)`)
-    return count
+    // New purchase orders above an approval rule's amount wait for that role
+    const approvals = [...state.approvals]
+    const waiting = new Set<string>()
+    for (const po of planningRows({ ...state, orders }, 'purchase_orders')!.filter((r) => [...poOf.values()].includes(String(r.order_no)))) {
+      const rule = ruleFor(state.rules, 'Purchase order', po.amount as number | undefined)
+      if (!rule) continue
+      waiting.add(String(po.order_no))
+      approvals.push({
+        no: nextNo('AR', approvals.map((a) => a.no)), doc_type: 'Purchase order', doc_no: String(po.order_no), party_name: String(po.supplier_name),
+        amount: po.amount as number | undefined, rule: rule.code, role: rule.role, requested_on: today(), status: 'Pending',
+      })
+    }
+    set(
+      { orders: orders.map((o) => (o.kind === 'Purchase' && waiting.has(o.order_no ?? '') ? { ...o, status: 'Awaiting approval' as const } : o)), approvals },
+      `Released ${count.Production} production and ${count.Purchase} purchase order(s)${waiting.size ? `, ${waiting.size} waiting for approval` : ''}`,
+    )
+    return { ...count, Waiting: waiting.size }
+  },
+
+  /**
+   * Approval decision by a user with the rule's role (chosen, as there is no sign-in yet). Approved: the purchase order
+   * is released. Rejected: its lines go back to Planned (no number), to be changed or released again.
+   */
+  decide(arNo: string, approve: boolean, v: Record<string, string> = {}) {
+    const ar = state.approvals.find((a) => a.no === arNo)
+    if (!ar || ar.status !== 'Pending') throw new Error(`Approval request ${arNo} is already ${ar?.status ?? 'unknown'}`)
+    const user = state.users.find((u) => u.code === v.user)
+    if (!user) throw new Error('Choose who decides')
+    if (user.role !== ar.role) throw new Error(`${user.name} cannot decide: it needs the role ${roleName(ar.role)}`)
+    const orders = state.orders.map((o) =>
+      o.kind !== 'Purchase' || o.order_no !== ar.doc_no ? o : approve ? { ...o, status: 'Released' as const } : { ...o, status: 'Planned' as const, order_no: undefined },
+    )
+    const status = approve ? 'Approved' : 'Rejected'
+    set(
+      { orders, approvals: state.approvals.map((a) => (a === ar ? { ...a, status, decided_by: user.code, decided_on: today(), remark: v.remark || undefined } : a)) },
+      `${arNo}: ${ar.doc_no} ${status.toLowerCase()} by ${user.name}`,
+    )
   },
 
   /**
@@ -518,6 +561,7 @@ export const planning = {
     if (!state.company) set({ company: SAMPLE_COMPANY })
     if (!state.taxCodes.length) set({ taxCodes: SAMPLE_TAX_CODES, terms: SAMPLE_TERMS })
     if (!state.accounts.length) set({ accounts: SAMPLE_ACCOUNTS })
+    if (!state.roles.length) set({ roles: SAMPLE_ROLES, users: SAMPLE_USERS, rules: SAMPLE_RULES })
     // Weights, HSN and GST tax codes are not in the BOM file: test values (as in db/demo.sql) for costing and invoices
     const tax = (code: string) => SAMPLE_ITEM_TAX[code] ?? {}
     set({ items: state.items.map((i) => ({ ...i, std_weight_kg: i.std_weight_kg ?? SAMPLE_WEIGHTS[i.code], hsn: i.hsn ?? tax(i.code).hsn, tax_code: i.tax_code ?? tax(i.code).tax_code })) }, 'Sample data loaded: SR130 Beam BOM (7 parts) and demand DEM-001 for 500')
@@ -782,6 +826,8 @@ export function planningForm(s: State, source: string): CreateForm | undefined {
   }
 }
 
+const roleName = (code: string) => state.roles.find((r) => r.code === code)?.name ?? code
+
 /** A typed form value as a number, or undefined when left empty. */
 const given = (x?: string) => (x?.trim() ? Number(x) : undefined)
 
@@ -929,6 +975,16 @@ export function planningRows(s: State, source: string): Row[] | undefined {
         return { ...d, id: d.doc_no, invoice: d.amount > 0 ? d.amount : undefined, settled: d.amount < 0 ? -d.amount : undefined, balance }
       })
     }
+    case 'roles':
+      return s.roles.map((r) => ({ ...r, users: s.users.filter((u) => u.role === r.code).length }))
+    case 'users':
+      return s.users.map((u) => ({ ...u, role_name: s.roles.find((r) => r.code === u.role)?.name }))
+    case 'approval_rules':
+      return s.rules.map((r) => ({ ...r, role_name: s.roles.find((x) => x.code === r.role)?.name }))
+    case 'approval_requests':
+      return s.approvals.map((a) => ({
+        ...a, role_name: s.roles.find((x) => x.code === a.role)?.name, decided_by_name: s.users.find((u) => u.code === a.decided_by)?.name,
+      }))
     case 'tax_codes':
       return s.taxCodes as unknown as Row[]
     case 'payment_terms':
@@ -1050,6 +1106,7 @@ export const PLANNING_SOURCES = new Set([
   'suppliers', 'customers', 'v_supplier_prices', 'item_groups', 'inspections', 'stock_movements',
   'warehouses', 'transfers', 'transfer_lines', 'v_quotations', 'quotation_lines', 'v_sales_orders', 'sales_order_lines',
   'sales_invoices', 'sales_invoice_lines', 'purchase_invoices', 'purchase_invoice_lines', 'tax_codes', 'payment_terms',
+  'roles', 'users', 'approval_rules', 'approval_requests',
   'receipts', 'payments', 'journal_entries', 'journal_lines', 'trial_balance', 'accounts', 'customer_ledger', 'supplier_ledger', 'ledger_entries',
 ])
 
@@ -1104,6 +1161,10 @@ const ACTIONS: Record<string, Record<string, Action>> = {
   },
   sales_invoices: {
     receive: settleAction('Receipt'),
+  },
+  approval_requests: {
+    approve: decideAction(true),
+    reject: decideAction(false),
   },
   purchase_orders: {
     receive: {
@@ -1165,6 +1226,24 @@ const ACTIONS: Record<string, Record<string, Action>> = {
     complete: { from: ['Released'], run: (r) => planning.complete(String(r.order_no)), note: 'Material was issued and the made quantity added to Stock On Hand.' },
     close: { from: ['Completed'], run: (r) => planning.close(String(r.order_no)), note: '' },
   },
+}
+
+/** Approve / reject: the decider is one of the users with the rule's role (no sign-in yet). */
+function decideAction(approve: boolean): Action {
+  return {
+    from: ['Pending'],
+    run: (r, v) => planning.decide(String(r.no), approve, v),
+    note: approve ? 'The purchase order is released. See Purchase Orders.' : 'Its lines are back in Planned Orders.',
+    form: (r) => ({
+      title: `${approve ? 'Approve' : 'Reject'} ${String(r.doc_no)}`,
+      save: approve ? 'Approve' : 'Reject',
+      intro: `${String(r.doc_type)} ${String(r.doc_no)} to ${String(r.party_name ?? '')} for ${String(r.amount ?? 'an unknown amount')} needs the role ${String(r.role_name ?? r.role)} (rule ${String(r.rule)}).`,
+      fields: [
+        { key: 'user', label: 'Decided by', type: 'select', options: state.users.filter((u) => u.role === r.role).map((u) => ({ value: u.code, label: u.name })) },
+        { key: 'remark', label: 'Remark', type: 'text' },
+      ],
+    }),
+  }
 }
 
 /** Record a receipt (sales invoice) or payment (purchase invoice); the amount defaults to what is still open. */

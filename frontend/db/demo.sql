@@ -7,7 +7,7 @@ begin;
 
 drop view if exists v_demand, v_bom_lines, v_stock, v_supplier_prices, v_quotations, v_sales_orders,
   v_purchase_requisitions, v_purchase_orders, v_goods_receipts, v_shipments, v_doc_lines;
-drop table if exists accounts, company, tax_codes, payment_terms, doc_lines, transfers, shipments, goods_receipts, purchase_orders, purchase_requisitions,
+drop table if exists approval_rules, users, roles, accounts, company, tax_codes, payment_terms, doc_lines, transfers, shipments, goods_receipts, purchase_orders, purchase_requisitions,
   sales_orders, quotations, supplier_prices, warehouses, demand, bom_lines, stock, customers, suppliers, items cascade;
 
 create table items (
@@ -75,6 +75,28 @@ create table accounts (
   name text not null,
   type text not null, -- Asset / Liability / Equity / Income / Expense
   role text unique
+);
+
+-- Step 9: users, roles and approval rules (no sign-in yet: the approver is chosen from the users with the role)
+create table roles (
+  code        text primary key,
+  name        text not null,
+  description text
+);
+
+create table users (
+  code  text primary key,
+  name  text not null,
+  email text,
+  role  text not null references roles (code)
+);
+
+create table approval_rules ( -- a document above min_amount waits for the role; the highest limit exceeded decides
+  code       text primary key,
+  doc_type   text not null, -- 'Purchase order'
+  min_amount numeric not null,
+  role       text not null references roles (code),
+  status     text not null default 'Active'
 );
 
 create table customers (
@@ -247,6 +269,25 @@ insert into accounts (code, name, type, role) values
   ('4000', 'Sales: fabricated structures', 'Income', 'sales'),
   ('5000', 'Purchases: raw material', 'Expense', 'purchases');
 
+-- People are invented
+insert into roles (code, name, description) values
+  ('ADMIN', 'Administrator', 'Users, roles and setup'),
+  ('DIRECTOR', 'Director', 'Approves large purchases'),
+  ('PURCHASE', 'Purchase manager', 'Buys material, approves purchase orders'),
+  ('PLANNER', 'Planner', 'Runs MRP and releases orders'),
+  ('STORES', 'Stores', 'Goods receipts, inspections, transfers');
+
+insert into users (code, name, email, role) values
+  ('U-01', 'Asha Rao', 'asha.rao@example.com', 'DIRECTOR'),
+  ('U-02', 'Vikram Shah', 'vikram.shah@example.com', 'PURCHASE'),
+  ('U-03', 'Neha Iyer', 'neha.iyer@example.com', 'PLANNER'),
+  ('U-04', 'Rahul Das', 'rahul.das@example.com', 'STORES'),
+  ('U-05', 'Meera Pillai', 'meera.pillai@example.com', 'ADMIN');
+
+insert into approval_rules (code, doc_type, min_amount, role, status) values
+  ('AP-01', 'Purchase order', 500000, 'PURCHASE', 'Active'),
+  ('AP-02', 'Purchase order', 2500000, 'DIRECTOR', 'Active');
+
 insert into customers (code, name, city, state, payment_terms) values
   ('C-1001', 'Apex Controls',       'Bengaluru', 'Karnataka',   'Net 30'),
   ('C-1002', 'Northline Systems',   'Pune',      'Maharashtra', 'Net 45'),
@@ -371,7 +412,7 @@ create view v_shipments with (security_invoker = true) as
 do $$
 declare t text;
 begin
-  foreach t in array array['accounts', 'company', 'tax_codes', 'payment_terms', 'items', 'stock', 'bom_lines', 'customers', 'suppliers', 'warehouses',
+  foreach t in array array['roles', 'users', 'approval_rules', 'accounts', 'company', 'tax_codes', 'payment_terms', 'items', 'stock', 'bom_lines', 'customers', 'suppliers', 'warehouses',
     'supplier_prices', 'quotations', 'sales_orders', 'purchase_requisitions', 'purchase_orders', 'goods_receipts',
     'shipments', 'transfers', 'doc_lines']
   loop
@@ -386,9 +427,9 @@ begin
   end loop;
 end $$;
 
-revoke all on accounts, company, tax_codes, payment_terms, items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
+revoke all on roles, users, approval_rules, accounts, company, tax_codes, payment_terms, items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
   purchase_requisitions, purchase_orders, goods_receipts, shipments, transfers, doc_lines from anon, authenticated;
-grant select on accounts, company, tax_codes, payment_terms, items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
+grant select on roles, users, approval_rules, accounts, company, tax_codes, payment_terms, items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
   purchase_requisitions, purchase_orders, goods_receipts, shipments, transfers, doc_lines to anon, authenticated;
 
 commit;

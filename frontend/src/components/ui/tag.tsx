@@ -15,7 +15,7 @@ const TONES: Record<Tone, string> = {
 const STATUS_TONE: Record<string, Tone> = {
   Active: 'ok', Released: 'ok', Done: 'ok', Valid: 'ok', Accepted: 'ok', Confirmed: 'ok', Approved: 'ok',
   Ordered: 'ok', Received: 'ok', Posted: 'ok', Shipped: 'ok', Completed: 'ok', 'Ready to ship': 'ok', Paid: 'ok', Balanced: 'ok',
-  Open: 'warn', Pending: 'warn', Sent: 'warn', Picked: 'warn', 'In transit': 'warn', 'Part paid': 'warn',
+  Open: 'warn', Pending: 'warn', Sent: 'warn', Picked: 'warn', 'In transit': 'warn', 'Part paid': 'warn', 'Awaiting approval': 'warn',
   Planned: 'info', Draft: 'info',
   Late: 'bad', Blocked: 'bad', Error: 'bad', Inactive: 'bad', Lost: 'bad', Rejected: 'bad', 'Out of balance': 'bad',
 }

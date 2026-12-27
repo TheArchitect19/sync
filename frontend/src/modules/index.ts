@@ -44,8 +44,8 @@ export const MODULES: ModuleDef[] = [
     Receivables: [['Customer Ledger', list('customer_ledger', 8)], ['Receipts', list('receipt', 8)]],
   }),
   defineModule('admin', 'Administration', ShieldCheck, 9, {
-    Approvals: ['Approval Rules', 'Approval Requests'],
-    Security: ['Users', 'Roles'],
+    Approvals: [['Approval Rules', list('approval_rule', 9)], ['Approval Requests', list('approval_request', 9)]],
+    Security: [['Users', list('user', 9)], ['Roles', list('role', 9)]],
     Data: [['Data Import', custom]],
     Personal: [['Preferences', settings()]],
   }),

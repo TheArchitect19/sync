@@ -33,7 +33,7 @@ export function PlannedOrders() {
   const release = (ids: string[]) => {
     const n = planning.release(ids)
     setSelected(new Set())
-    toast(`Released ${n.Production} production and ${n.Purchase} purchase order(s), one per supplier. See Production / Purchase Orders.`)
+    toast(`Released ${n.Production} production and ${n.Purchase} purchase order(s), one per supplier${n.Waiting ? `; ${n.Waiting} wait for approval (Approval Requests)` : ''}. See Production / Purchase Orders.`)
   }
 
   const fields: FieldDef<PlannedOrder>[] = [

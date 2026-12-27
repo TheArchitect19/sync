@@ -217,7 +217,7 @@ The menu (`src/modules/index.ts`) has only what the client uses today. Legend: *
 | 7 | **Production** (`mfg`) | *Production:* Production Orders L (cutting + assembly) |
 | 8 | **Invoicing** (`inv`) | *Sales:* Sales Invoices L · *Purchase:* Purchase Invoices L (checked against PO price and GRN qty) · *Setup:* GST Tax Codes L, Payment Terms L |
 | 9 | **Finance** (`fin`) | *General Ledger:* Chart of Accounts L, Journal Entries L, Trial Balance L · *Payables:* Supplier Ledger L, Payments L · *Receivables:* Customer Ledger L, Receipts L |
-| 10 | **Administration** (`admin`) | *Approvals:* Approval Rules, Approval Requests *(9)* · *Security:* Users, Roles *(9)* · *Data:* Data Import P · *Personal:* Preferences S |
+| 10 | **Administration** (`admin`) | *Approvals:* Approval Rules L, Approval Requests L · *Security:* Users L, Roles L · *Data:* Data Import P · *Personal:* Preferences S |
 
 **For later (not in the menu, kept in `src/modules/full-erp.ts`):** CRM, Project, Freight, Service, Quality beyond
 incoming inspection (NCR, CAPA, calibration), the rest of Financials (bank, fixed assets, costing, close),
@@ -357,6 +357,11 @@ interface EntityDef {
   received / paid, balance and ageing by days past the due date (not due, 1–30, 31–60, 61–90, over 90) as of today,
   with entries and a running balance. Trial balance: per account debits, credits and balance; the Total row says
   Balanced when debit balances = credit balances.
+  **Approvals** (`demo/approvals.ts`, pure `ruleFor`): an active rule sends a document above its amount to a role; the
+  highest limit exceeded decides, and a document with no amount takes the strictest rule. *Release* makes each new
+  purchase order *Awaiting approval* when a rule applies and opens an approval request (`AR-26-00001`); it cannot be
+  received or printed, but MRP counts it as supply. *Approve* releases it; *Reject* sends its lines back to Planned (no
+  number). There is no sign-in yet, so the decider is chosen from the users with the rule's role (checked).
   Tests: `pnpm test` (Vitest) covers engine, checks and store.
 - **Business rules never live in components.** They belong in `src/demo/` now and the real API later.
 - `can(capability)` is added with the first gated action (returns `true` until auth exists).
@@ -443,6 +448,9 @@ sizes for one material, a sub-assembly with no rows below it, loops. Import is b
   (Maharashtra, Chhattisgarh) = IGST.
   Chart of accounts: 1100 Bank, 1200 Trade receivables, 1410 / 1420 / 1430 Input CGST / SGST / IGST, 2100 Trade
   payables, 2210 / 2220 / 2230 Output CGST / SGST / IGST, 3000 Capital, 4000 Sales, 5000 Purchases.
+  Roles ADMIN, DIRECTOR, PURCHASE, PLANNER, STORES; users U-01…U-05 (invented). Approval rules: purchase order above
+  5,00,000 → Purchase manager, above 25,00,000 → Director. SR130 × 500: plates PO 9,96,500 (Purchase manager), tube PO
+  39,45,800 (Director): both wait.
   Warehouses: WH-MAIN Main Store (receiving), WH-SHOP Shop Floor (production), WH-FG FG Store (finished goods).
 - Demand: sales order `SO-26-00012` (customer reference `DEM-001`, from quotation QT-26-00031) Apex Controls, SR130 × 500,
   due 15-Feb-2027, the only Confirmed order (SO-26-00008 and SO-26-00013 are Shipped). Costed at the seed rates:
@@ -494,7 +502,8 @@ a start date in the past) · **Session** one screen opened in a tab.
 - Build **step by step** (§8). Show the result and wait for approval before the next step.
   Current plan: step 1 done (lean menu), step 2 done (overview screens), step 3 done (GRN + inspection), step 4 done (transfers + shop floor), step 5 done (cutting + assembly orders), step 6 done (costed quotation → sales order → demand),
   step 7 done (invoicing with GST), step 8 done (finance: automatic journal entries, receipts / payments, ledgers with
-  ageing, trial balance; awaiting review; needs `pnpm db:setup` once for the new seed tables and columns). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
+  ageing, trial balance), step 9 done (users, roles, approval rules and requests; awaiting review; needs
+  `pnpm db:setup` once for the new seed tables and columns). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
   panel and bulk release, Production / Purchase Orders, Data Import for BOM / demand / stock).
   Phase 2 extras done: record detail tabs (`?id=`, General + sub-grid tabs from entity `lines`, `Related ▾`),
   link cells between records, the BOM tree view (`features/mfg/bom.tsx`, `demo/bom.ts`), and the

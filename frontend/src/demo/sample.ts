@@ -5,6 +5,7 @@ import type { Customer, Supplier } from './planning'
 import type { SupplierPrice } from './mrp'
 import type { Company, PaymentTerm, TaxCode } from './invoices'
 import type { Account } from './ledger'
+import type { ApprovalRule, Role, User } from './approvals'
 
 const fg = ['SR130', 'Beam']
 export const SAMPLE_BOM: unknown[][] = [
@@ -46,6 +47,26 @@ export const SAMPLE_TERMS: PaymentTerm[] = [
   { code: 'Immediate', description: 'Due on the invoice date', days: 0 }, { code: 'Net 30', description: '30 days from the invoice date', days: 30 },
   { code: 'Net 45', description: '45 days from the invoice date', days: 45 }, { code: 'Net 60', description: '60 days from the invoice date', days: 60 },
 ]
+/** Users, roles and approval rules (same as db/demo.sql; people are invented). */
+export const SAMPLE_ROLES: Role[] = [
+  { code: 'ADMIN', name: 'Administrator', description: 'Users, roles and setup' },
+  { code: 'DIRECTOR', name: 'Director', description: 'Approves large purchases' },
+  { code: 'PURCHASE', name: 'Purchase manager', description: 'Buys material, approves purchase orders' },
+  { code: 'PLANNER', name: 'Planner', description: 'Runs MRP and releases orders' },
+  { code: 'STORES', name: 'Stores', description: 'Goods receipts, inspections, transfers' },
+]
+export const SAMPLE_USERS: User[] = [
+  { code: 'U-01', name: 'Asha Rao', email: 'asha.rao@example.com', role: 'DIRECTOR' },
+  { code: 'U-02', name: 'Vikram Shah', email: 'vikram.shah@example.com', role: 'PURCHASE' },
+  { code: 'U-03', name: 'Neha Iyer', email: 'neha.iyer@example.com', role: 'PLANNER' },
+  { code: 'U-04', name: 'Rahul Das', email: 'rahul.das@example.com', role: 'STORES' },
+  { code: 'U-05', name: 'Meera Pillai', email: 'meera.pillai@example.com', role: 'ADMIN' },
+]
+export const SAMPLE_RULES: ApprovalRule[] = [
+  { code: 'AP-01', doc_type: 'Purchase order', min_amount: 500000, role: 'PURCHASE', status: 'Active' },
+  { code: 'AP-02', doc_type: 'Purchase order', min_amount: 2500000, role: 'DIRECTOR', status: 'Active' },
+]
+
 /** Chart of accounts (same as db/demo.sql). */
 export const SAMPLE_ACCOUNTS: Account[] = [
   { code: '1100', name: 'Bank', type: 'Asset', role: 'bank' },
