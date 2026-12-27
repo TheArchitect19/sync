@@ -65,16 +65,6 @@ create table suppliers (
   status        text not null default 'Active'
 );
 
-create table demand (
-  id             text primary key,
-  customer_code  text not null references customers (code),
-  item_code      text not null references items (code),
-  qty            numeric not null check (qty > 0),
-  due_date       date not null,
-  status         text not null default 'Open',
-  sales_order_no text -- the sales order this demand comes from
-);
-
 -- Phase 4: order-to-cash and procure-to-pay documents ---------------------------------------------
 
 create table warehouses (
@@ -98,6 +88,9 @@ create table quotations (
   customer_code text not null references customers (code),
   quote_date    date not null,
   valid_until   date not null,
+  fab_rate_per_kg numeric, -- costing: fabrication per kg of finished weight
+  overhead_pct  numeric,   -- on material + fabrication
+  margin_pct    numeric,   -- on cost
   status        text not null
 );
 
@@ -105,6 +98,7 @@ create table sales_orders (
   no            text primary key,
   customer_code text not null references customers (code),
   quotation_no  text references quotations (no),
+  customer_ref  text, -- the customer's order / demand reference
   order_date    date not null,
   due_date      date not null,
   status        text not null
@@ -173,19 +167,20 @@ create table doc_lines (
 -- Seed (matches root CLAUDE.md §7: the client's SR130 beam) ---------------------------------------
 -- Standard sizes and prices are test values until the client gives real ones.
 
-insert into items (code, description, item_type, item_group, uom, lead_time_days, std_length, std_width, std_thickness) values
-  ('SR130',          'Beam',               'Make', 'Finished goods', 'EA',  5, null,  null, null),
-  ('a2295',          'TSR200x100x4.0',     'Make', 'Parts',          'EA',  0, null,  null, null),
-  ('a2450',          'TSR200x100x4.0',     'Make', 'Parts',          'EA',  0, null,  null, null),
-  ('pl2938',         'pl12*207',           'Make', 'Parts',          'EA',  0, null,  null, null),
-  ('pl2939',         'pl12*135',           'Make', 'Parts',          'EA',  0, null,  null, null),
-  ('pl2940',         'pl10*54',            'Make', 'Parts',          'EA',  0, null,  null, null),
-  ('pl2941',         'pl12*120',           'Make', 'Parts',          'EA',  0, null,  null, null),
-  ('pl2943',         'pl8*207',            'Make', 'Parts',          'EA',  0, null,  null, null),
-  ('TSR200x100x4.0', 'Tube 200x100x4.0',   'Buy',  'Tubes',          'mm',  0, 12000, null, 4),
-  ('pl12',           'Plate 12 mm',        'Buy',  'Plates',         'mm²', 0, 3000,  1250, 12),
-  ('pl10',           'Plate 10 mm',        'Buy',  'Plates',         'mm²', 0, 3000,  1250, 10),
-  ('pl8',            'Plate 8 mm',         'Buy',  'Plates',         'mm²', 0, 3000,  1250, 8);
+-- std_weight_kg (one standard piece): test values for steel at 7850 kg/m³ (plate L × W × T; tube 18.34 kg/m)
+insert into items (code, description, item_type, item_group, uom, lead_time_days, std_length, std_width, std_thickness, std_weight_kg) values
+  ('SR130',          'Beam',               'Make', 'Finished goods', 'EA',  5, null,  null, null, null),
+  ('a2295',          'TSR200x100x4.0',     'Make', 'Parts',          'EA',  0, null,  null, null, null),
+  ('a2450',          'TSR200x100x4.0',     'Make', 'Parts',          'EA',  0, null,  null, null, null),
+  ('pl2938',         'pl12*207',           'Make', 'Parts',          'EA',  0, null,  null, null, null),
+  ('pl2939',         'pl12*135',           'Make', 'Parts',          'EA',  0, null,  null, null, null),
+  ('pl2940',         'pl10*54',            'Make', 'Parts',          'EA',  0, null,  null, null, null),
+  ('pl2941',         'pl12*120',           'Make', 'Parts',          'EA',  0, null,  null, null, null),
+  ('pl2943',         'pl8*207',            'Make', 'Parts',          'EA',  0, null,  null, null, null),
+  ('TSR200x100x4.0', 'Tube 200x100x4.0',   'Buy',  'Tubes',          'mm',  0, 12000, null, 4,    220),
+  ('pl12',           'Plate 12 mm',        'Buy',  'Plates',         'mm²', 0, 3000,  1250, 12,   353.25),
+  ('pl10',           'Plate 10 mm',        'Buy',  'Plates',         'mm²', 0, 3000,  1250, 10,   294.375),
+  ('pl8',            'Plate 8 mm',         'Buy',  'Plates',         'mm²', 0, 3000,  1250, 8,    235.5);
 
 insert into stock (item_code, warehouse, on_hand) values
   ('SR130', 'WH-MAIN', 0), ('TSR200x100x4.0', 'WH-MAIN', 0), ('pl12', 'WH-MAIN', 0), ('pl10', 'WH-MAIN', 0), ('pl8', 'WH-MAIN', 0);
@@ -220,22 +215,20 @@ insert into supplier_prices (supplier_code, item_code, price, lead_time_days) va
   ('S-2001', 'pl12', 39500, 10), ('S-2001', 'pl10', 33000, 10), ('S-2001', 'pl8', 26500, 10),
   ('S-2002', 'TSR200x100x4.0', 21800, 7);
 
--- Order-to-cash: quotation -> sales order -> demand (planning) -> shipment
-insert into quotations (no, customer_code, quote_date, valid_until, status) values
-  ('QT-26-00027', 'C-1004', '2026-09-15', '2026-10-15', 'Lost'),
-  ('QT-26-00029', 'C-1003', '2026-10-02', '2026-10-31', 'Accepted'),
-  ('QT-26-00031', 'C-1001', '2026-11-18', '2026-12-18', 'Accepted'),
-  ('QT-26-00032', 'C-1002', '2026-11-20', '2026-12-20', 'Accepted'),
-  ('QT-26-00034', 'C-1004', '2026-12-05', '2027-01-05', 'Sent'),
-  ('QT-26-00035', 'C-1003', '2026-12-10', '2027-01-10', 'Draft');
+-- Order-to-cash: quotation -> sales order (open orders are the demand MRP plans) -> shipment
+insert into quotations (no, customer_code, quote_date, valid_until, fab_rate_per_kg, overhead_pct, margin_pct, status) values
+  ('QT-26-00027', 'C-1004', '2026-09-15', '2026-10-15', 25, 12, 18, 'Lost'),
+  ('QT-26-00029', 'C-1003', '2026-10-02', '2026-10-31', 25, 12, 18, 'Accepted'),
+  ('QT-26-00031', 'C-1001', '2026-11-18', '2026-12-18', 25, 12, 18, 'Accepted'),
+  ('QT-26-00032', 'C-1002', '2026-11-20', '2026-12-20', 25, 12, 18, 'Accepted'),
+  ('QT-26-00034', 'C-1004', '2026-12-05', '2027-01-05', 25, 12, 18, 'Sent'),
+  ('QT-26-00035', 'C-1003', '2026-12-10', '2027-01-10', 25, 12, 18, 'Draft');
 
-insert into sales_orders (no, customer_code, quotation_no, order_date, due_date, status) values
-  ('SO-26-00008', 'C-1003', 'QT-26-00029', '2026-10-06', '2026-10-20', 'Shipped'),
-  ('SO-26-00012', 'C-1001', 'QT-26-00031', '2026-11-25', '2027-02-15', 'Confirmed'),
-  ('SO-26-00013', 'C-1002', 'QT-26-00032', '2026-11-28', '2027-01-25', 'Confirmed');
-
-insert into demand (id, customer_code, item_code, qty, due_date, sales_order_no) values
-  ('DEM-001', 'C-1001', 'SR130', 500, '2027-02-15', 'SO-26-00012');
+-- Only SO-26-00012 is open, so MRP plans the agreed demand (root CLAUDE.md §7)
+insert into sales_orders (no, customer_code, quotation_no, customer_ref, order_date, due_date, status) values
+  ('SO-26-00008', 'C-1003', 'QT-26-00029', null,      '2026-10-06', '2026-10-20', 'Shipped'),
+  ('SO-26-00012', 'C-1001', 'QT-26-00031', 'DEM-001', '2026-11-25', '2027-02-15', 'Confirmed'),
+  ('SO-26-00013', 'C-1002', 'QT-26-00032', null,      '2026-11-28', '2027-01-25', 'Shipped');
 
 insert into shipments (no, sales_order_no, customer_code, ship_date, warehouse, status) values
   ('SH-26-00004', 'SO-26-00008', 'C-1003', '2026-10-19', 'WH-FG', 'Shipped'),
@@ -278,13 +271,6 @@ create view v_bom_lines with (security_invoker = true) as
   join items p on p.code = b.parent_code
   join items c on c.code = b.component_code;
 
-create view v_demand with (security_invoker = true) as
-  select d.id, d.customer_code, cu.name as customer_name, d.item_code, i.description as item_description,
-         d.qty, i.uom, d.due_date, d.status, d.sales_order_no
-  from demand d
-  join customers cu on cu.code = d.customer_code
-  join items i on i.code = d.item_code;
-
 create view v_supplier_prices with (security_invoker = true) as
   select p.id, p.supplier_code, s.name as supplier_name, p.item_code, i.description, p.price, i.uom, p.lead_time_days
   from supplier_prices p
@@ -297,11 +283,12 @@ create view v_doc_lines with (security_invoker = true) as
 
 create view v_quotations with (security_invoker = true) as
   select q.no, q.customer_code, c.name as customer_name, q.quote_date, q.valid_until,
+         q.fab_rate_per_kg, q.overhead_pct, q.margin_pct,
          (select sum(l.qty * l.price) from doc_lines l where l.doc_no = q.no) as amount, q.status
   from quotations q join customers c on c.code = q.customer_code;
 
 create view v_sales_orders with (security_invoker = true) as
-  select o.no, o.customer_code, c.name as customer_name, o.quotation_no, o.order_date, o.due_date,
+  select o.no, o.customer_code, c.name as customer_name, o.quotation_no, o.customer_ref, o.order_date, o.due_date,
          (select sum(l.qty * l.price) from doc_lines l where l.doc_no = o.no) as amount, o.status
   from sales_orders o join customers c on c.code = o.customer_code;
 
@@ -331,14 +318,14 @@ create view v_shipments with (security_invoker = true) as
 do $$
 declare t text;
 begin
-  foreach t in array array['items', 'stock', 'bom_lines', 'customers', 'suppliers', 'demand', 'warehouses',
+  foreach t in array array['items', 'stock', 'bom_lines', 'customers', 'suppliers', 'warehouses',
     'supplier_prices', 'quotations', 'sales_orders', 'purchase_requisitions', 'purchase_orders', 'goods_receipts',
     'shipments', 'transfers', 'doc_lines']
   loop
     execute format('alter table %I enable row level security', t);
     execute format('create policy "demo read" on %I for select to anon, authenticated using (true)', t);
   end loop;
-  foreach t in array array['v_stock', 'v_bom_lines', 'v_demand', 'v_supplier_prices', 'v_doc_lines', 'v_quotations',
+  foreach t in array array['v_stock', 'v_bom_lines', 'v_supplier_prices', 'v_doc_lines', 'v_quotations',
     'v_sales_orders', 'v_purchase_requisitions', 'v_purchase_orders', 'v_goods_receipts', 'v_shipments']
   loop
     execute format('revoke all on %I from anon, authenticated', t);
@@ -346,9 +333,9 @@ begin
   end loop;
 end $$;
 
-revoke all on items, stock, bom_lines, customers, suppliers, demand, warehouses, supplier_prices, quotations, sales_orders,
+revoke all on items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
   purchase_requisitions, purchase_orders, goods_receipts, shipments, transfers, doc_lines from anon, authenticated;
-grant select on items, stock, bom_lines, customers, suppliers, demand, warehouses, supplier_prices, quotations, sales_orders,
+grant select on items, stock, bom_lines, customers, suppliers, warehouses, supplier_prices, quotations, sales_orders,
   purchase_requisitions, purchase_orders, goods_receipts, shipments, transfers, doc_lines to anon, authenticated;
 
 commit;

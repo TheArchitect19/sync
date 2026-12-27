@@ -28,7 +28,7 @@ export const DASHBOARDS: Record<string, DashboardDef> = {
     primary: { label: 'Review planned orders', session: 'planning.planned-orders' },
     steps: [
       { title: 'Bills of Material', source: 'v_bom_lines', session: 'master.bills-of-material', meta: (n) => `${n} BOM lines` },
-      { title: 'Demand', source: 'v_demand', session: 'planning.customer-demand', meta: (n) => `${n} demand lines` },
+      { title: 'Sales orders', source: 'v_demand', session: 'sales.sales-orders', meta: (n) => `${n} open order lines` },
       { title: 'Planned production', source: 'planned_orders', where: (r) => r.kind === 'Production', session: 'planning.mrp-run', meta: (n) => (n ? `${n} from the last MRP run` : 'Run MRP first') },
       { title: 'Released to production', source: 'production_orders', session: 'mfg.production-orders', meta: (n) => `${n} production orders` },
     ],
@@ -62,7 +62,7 @@ export const DASHBOARDS: Record<string, DashboardDef> = {
     steps: [
       { title: 'Quotations', source: 'v_quotations', session: 'sales.quotations', meta: (n) => `${n} quotations` },
       { title: 'Sales orders', source: 'v_sales_orders', session: 'sales.sales-orders', meta: (n) => `${n} sales orders` },
-      { title: 'Demand for planning', source: 'v_demand', session: 'planning.customer-demand', meta: (n) => `${n} demand lines` },
+      { title: 'Demand for planning', source: 'v_demand', session: 'sales.sales-orders', meta: (n) => `${n} open order lines` },
       { title: 'Shipped', source: 'v_shipments', where: (r) => r.status === 'Shipped', session: 'wh.shipments', meta: (n) => `${n} shipments sent` },
     ],
     kpis: [

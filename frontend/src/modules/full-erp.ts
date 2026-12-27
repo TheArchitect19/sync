@@ -41,7 +41,7 @@ export const FULL_ERP_MODULES: ModuleDef[] = [
   }),
   defineModule('planning', 'Planning', CalendarRange, 5, {
     Overview: [['Planning Cockpit', custom]],
-    Demand: [['Customer Demand', list('demand')], 'Demand Forecast'],
+    Demand: ['Customer Demand', 'Demand Forecast'], // demand = open sales orders (step 6)
     MRP: [['MRP Run', custom], ['Planned Orders', custom], 'Exception Messages', 'Pegging Explorer'],
     'Master Schedule': ['Master Production Schedule'],
     Capacity: ['Resource Load'],

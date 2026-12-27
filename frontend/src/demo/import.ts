@@ -19,7 +19,7 @@ export const FORMATS: Record<ImportKind, { label: string; columns: string[]; eff
   demand: {
     label: 'Demand',
     columns: ['Demand ID', 'Customer', 'FG Code', 'Quantity', 'Due date'],
-    effect: 'Replaces all current demand lines.',
+    effect: 'Each Demand ID becomes a confirmed sales order (customer reference = Demand ID); an open order with the same reference is updated.',
   },
   stock: {
     label: 'Stock',

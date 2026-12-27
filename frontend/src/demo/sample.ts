@@ -31,6 +31,9 @@ export const SAMPLE_CUSTOMERS: Customer[] = [
   { code: 'C-1001', name: 'Apex Controls', city: 'Nashik', state: 'Maharashtra', payment_terms: 'Net 30' },
 ]
 
+/** Weight of one standard piece, kg: test values for steel at 7850 kg/m³ (same as db/demo.sql). */
+export const SAMPLE_WEIGHTS: Record<string, number> = { pl12: 353.25, pl10: 294.375, pl8: 235.5, 'TSR200x100x4.0': 220 }
+
 const price = (supplier: Supplier, item_code: string, p: number, lead_time_days: number): SupplierPrice =>
   ({ supplier_code: supplier.code, supplier_name: supplier.name, item_code, price: p, lead_time_days })
 export const SAMPLE_PRICES: SupplierPrice[] = [

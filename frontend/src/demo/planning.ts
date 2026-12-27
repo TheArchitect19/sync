@@ -4,10 +4,11 @@ import { byLength, footprint, netPerFg, pieceMeasure, runMrp, stdMeasure, wholeP
 import { clean } from './nesting'
 import { FORMATS, checkBom, checkDemand, sheetRows, type BomRecord } from './import'
 import { printPurchaseOrder } from './po-document'
-import { SAMPLE_BOM, SAMPLE_CUSTOMERS, SAMPLE_DEMAND, SAMPLE_PRICES, SAMPLE_SUPPLIERS } from './sample'
+import { SAMPLE_BOM, SAMPLE_CUSTOMERS, SAMPLE_DEMAND, SAMPLE_PRICES, SAMPLE_SUPPLIERS, SAMPLE_WEIGHTS } from './sample'
 import { groupRows } from './item-groups'
 import { onHandOf, statusOf, stockChange, type Movement, type StockStatus } from './stock'
 import { SEED_WAREHOUSES, mergeWarehouses, warehouseFor, type Warehouse } from './warehouses'
+import { costQuote, total, type Costing, type Rates } from './costing'
 
 // The MRP demo's in-browser "backend": inputs load from the demo database once; uploads, MRP runs, releases,
 // receipts and completions live here (a page refresh starts again). Components only read state and call actions.
@@ -26,6 +27,32 @@ export interface PurchaseReturn {
   status: 'Open' | 'Shipped' // Shipped: taken out of stock
   reason: 'Leftover' | 'Rejected in inspection'
   lines: { item_code: string; qty: number; uom: string; price?: number; status?: StockStatus }[] // qty in mm² (plate) / mm (tube); status: stock it leaves
+}
+/** A costed offer to a customer (root CLAUDE.md §5); Accept makes a sales order. */
+export interface Quotation {
+  no: string // QT-26-00036
+  customer_code?: string
+  customer_name: string
+  quote_date: string
+  valid_until?: string
+  due_date?: string // when the customer needs it
+  fab_rate_per_kg?: number
+  overhead_pct?: number
+  margin_pct?: number
+  status: 'Draft' | 'Sent' | 'Accepted' | 'Lost'
+  lines: { item_code: string; qty: number; price?: number; costing?: Costing }[] // price per unit as quoted
+}
+/** What a customer ordered. A Confirmed order is open demand for MRP. */
+export interface SalesOrder {
+  no: string // SO-26-00014
+  customer_code?: string
+  customer_name: string
+  quotation_no?: string
+  customer_ref?: string // the customer's order / demand reference (Demand ID of an upload)
+  order_date: string
+  due_date: string
+  status: 'Confirmed' | 'Shipped' | 'Closed'
+  lines: { item_code: string; qty: number; price?: number }[]
 }
 /** Stock moved between warehouses; posted at once. */
 export interface Transfer {
@@ -63,7 +90,9 @@ interface State {
   items: Item[]
   bom: BomLine[]
   stock: StockLine[]
-  demand: Demand[]
+  demand: Demand[] // the open sales order lines (always set together with salesOrders)
+  quotations: Quotation[]
+  salesOrders: SalesOrder[]
   orders: PlannedOrder[]
   receipts: Row[] // goods receipts (GRN) posted here
   inspections: Inspection[]
@@ -79,7 +108,7 @@ interface State {
   log: { at: string; text: string }[]
 }
 
-const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], orders: [], receipts: [], inspections: [], movements: [], transfers: [], warehouses: [], returns: [], prices: [], suppliers: [], customers: [], runs: [], stale: null, log: [] }
+const EMPTY: State = { status: 'idle', items: [], bom: [], stock: [], demand: [], quotations: [], salesOrders: [], orders: [], receipts: [], inspections: [], movements: [], transfers: [], warehouses: [], returns: [], prices: [], suppliers: [], customers: [], runs: [], stale: null, log: [] }
 let state: State = EMPTY
 const seq = { planned: 0, MO: 0, PO: 0, GR: 0, IN: 0, RT: 0, TR: 0, run: 0 }
 const listeners = new Set<() => void>()
@@ -107,14 +136,28 @@ export function loadPlanning() {
     fetchRows<Item>('items', 'code'),
     fetchRows<BomLine>('bom_lines', 'id'),
     fetchRows<StockLine>('stock', 'item_code'),
-    fetchRows<Demand>('v_demand', 'id'),
     fetchRows<SupplierPrice>('v_supplier_prices', 'price'),
     fetchRows<Supplier>('suppliers', 'code'),
     fetchRows<Customer>('customers', 'code'),
     fetchRows<Warehouse>('warehouses', 'code'),
+    fetchRows<Quotation>('v_quotations', 'no'),
+    fetchRows<SalesOrder>('v_sales_orders', 'no'),
+    fetchRows<Row>('v_doc_lines', 'id'),
   ]).then(
-    ([items, bom, stock, demand, prices, suppliers, customers, warehouses]) =>
-      set({ status: 'ready', items, bom, stock, demand, prices, suppliers, customers, warehouses: mergeWarehouses(warehouses) }, `Loaded ${items.length} items, ${bom.length} BOM lines and ${demand.length} demand lines`),
+    ([items, bom, stock, prices, suppliers, customers, warehouses, quotes, orders, docLines]) => {
+      const linesOf = (no: string) => docLines.filter((l) => l.doc_no === no)
+        .map((l) => ({ item_code: String(l.item_code), qty: Number(l.qty), price: l.price == null ? undefined : Number(l.price) }))
+      // A quotation's costing is worked out once, as at loading (what it cost when it was quoted)
+      const quotations = quotes.map((q) => {
+        const r = ratesOf(q)
+        return { ...q, lines: linesOf(q.no).map((l) => ({ ...l, costing: r && costQuote({ items, bom, prices }, l.item_code, l.qty, r) })) }
+      })
+      const salesOrders = orders.map((o) => ({ ...o, lines: linesOf(o.no) }))
+      set(
+        { status: 'ready', items, bom, stock, prices, suppliers, customers, warehouses: mergeWarehouses(warehouses), quotations, salesOrders, demand: demandOf(salesOrders) },
+        `Loaded ${items.length} items, ${bom.length} BOM lines, ${quotations.length} quotations and ${salesOrders.length} sales orders`,
+      )
+    },
     (e: Error) => {
       // No demo database (e.g. no .env.local): start from the built-in sample so the MRP can still be shown
       set({ status: 'ready' }, `Demo database not reachable (${e.message})`)
@@ -142,6 +185,30 @@ export function usePlanning(enabled = true) {
 }
 
 const outOfDate = (why: string) => (state.runs.length ? why : null)
+
+/** Next document number of this year: SO-26-00014 after SO-26-00013. */
+function nextNo(prefix: string, nos: string[]) {
+  const head = `${prefix}-${today().slice(2, 4)}-`
+  return `${head}${pad(Math.max(0, ...nos.filter((n) => n.startsWith(head)).map((n) => Number(n.slice(head.length)))) + 1, 5)}`
+}
+
+const ratesOf = (q: Partial<Rates>): Rates | undefined =>
+  q.fab_rate_per_kg != null && q.overhead_pct != null && q.margin_pct != null
+    ? { fab_rate_per_kg: Number(q.fab_rate_per_kg), overhead_pct: Number(q.overhead_pct), margin_pct: Number(q.margin_pct) }
+    : undefined
+
+/** Demand MRP plans: every line of a Confirmed sales order, due on the order's due date. */
+function demandOf(orders: SalesOrder[]): Demand[] {
+  return orders.filter((o) => o.status === 'Confirmed').flatMap((o) =>
+    o.lines.map((l, i) => ({
+      id: o.lines.length > 1 ? `${o.no}/${i + 1}` : o.no, customer_name: o.customer_name, item_code: l.item_code, qty: l.qty,
+      due_date: o.due_date, sales_order_no: o.no, customer_ref: o.customer_ref,
+    })),
+  )
+}
+
+/** New sales orders, with the demand they make; changed demand puts the last MRP run out of date. */
+const withOrders = (salesOrders: SalesOrder[], why: string) => ({ salesOrders, demand: demandOf(salesOrders), stale: outOfDate(why) })
 
 const onHand = (code: string, status?: StockStatus, warehouse?: string) => onHandOf(state.stock, code, status, warehouse)
 const whOf = (use: Warehouse['use'] & string) => warehouseFor(state.warehouses, use)
@@ -429,16 +496,88 @@ export const planning = {
     const bad = bom.find((r) => r.error)
     if (bad) throw new Error(`Sample BOM row ${bad.line}: ${bad.error}`)
     planning.importBom(bom.map((r) => r.record))
+    if (!state.customers.length) set({ customers: SAMPLE_CUSTOMERS })
     planning.importDemand(checkDemand(sheetRows(SAMPLE_DEMAND, FORMATS.demand.columns), state).map((r) => r.record))
     if (!state.prices.length) set({ prices: SAMPLE_PRICES, suppliers: SAMPLE_SUPPLIERS })
-    if (!state.customers.length) set({ customers: SAMPLE_CUSTOMERS })
     if (!state.warehouses.length) set({ warehouses: SEED_WAREHOUSES })
-    set({}, 'Sample data loaded: SR130 Beam BOM (7 parts) and demand DEM-001 for 500')
+    // Standard piece weights are not in the BOM file: test values (as in db/demo.sql) for quotation costing
+    set({ items: state.items.map((i) => ({ ...i, std_weight_kg: i.std_weight_kg ?? SAMPLE_WEIGHTS[i.code] })) }, 'Sample data loaded: SR130 Beam BOM (7 parts) and demand DEM-001 for 500')
+  },
+
+  /** A costed Draft quotation for one finished good. Returns its number. */
+  createQuote(v: Record<string, string>) {
+    const customer = state.customers.find((c) => c.code === v.customer_code)
+    const qty = Number(v.qty)
+    const rateText = [v.fab_rate_per_kg, v.overhead_pct, v.margin_pct]
+    const error =
+      !customer ? 'Choose a customer'
+      : !finishedGoods(state.bom).includes(v.item_code) ? `${v.item_code || 'The item'} has no bill of materials`
+      : !(qty > 0) ? 'Quantity must be more than 0'
+      : rateText.some((x) => !x?.trim() || !(Number(x) >= 0)) ? 'Fabrication rate, overhead and margin must be numbers of 0 or more'
+      : undefined
+    if (error) throw new Error(error)
+    const rates = ratesOf(v as unknown as Partial<Rates>)!
+    const costing = costQuote(state, v.item_code, qty, rates)
+    if (costing.price === undefined) throw new Error(`${v.item_code} cannot be costed: ${costing.missing.join('; ')}`)
+    const q: Quotation = {
+      no: nextNo('QT', state.quotations.map((x) => x.no)), customer_code: customer!.code, customer_name: customer!.name, quote_date: today(),
+      valid_until: v.valid_until || undefined, due_date: v.due_date || undefined, ...rates, status: 'Draft',
+      lines: [{ item_code: v.item_code, qty, price: costing.price, costing }],
+    }
+    set({ quotations: [...state.quotations, q] }, `${q.no}: ${qty} ${v.item_code} quoted to ${customer!.name} at ${costing.price} each`)
+    return q.no
+  },
+
+  setQuoteStatus(no: string, status: 'Sent' | 'Lost') {
+    set({ quotations: state.quotations.map((q) => (q.no === no ? { ...q, status } : q)) }, `${no} ${status.toLowerCase()}`)
+  },
+
+  /** Accepted quotation -> a Confirmed sales order with its lines and prices. Returns the order number. */
+  acceptQuote(no: string, v: Record<string, string> = {}) {
+    const q = state.quotations.find((x) => x.no === no)
+    if (!q || !['Draft', 'Sent'].includes(q.status)) throw new Error(`Quotation ${no} cannot be accepted while it is ${q?.status ?? 'unknown'}`)
+    const due = v.due_date || q.due_date
+    if (!due) throw new Error('Give the date the customer needs it by')
+    const so: SalesOrder = {
+      no: nextNo('SO', state.salesOrders.map((o) => o.no)), customer_code: q.customer_code, customer_name: q.customer_name, quotation_no: q.no,
+      customer_ref: v.customer_ref || undefined, order_date: today(), due_date: due, status: 'Confirmed',
+      lines: q.lines.map(({ item_code, qty, price }) => ({ item_code, qty, price })),
+    }
+    set(
+      { quotations: state.quotations.map((x) => (x === q ? { ...x, status: 'Accepted' as const } : x)), ...withOrders([...state.salesOrders, so], 'Sales order added') },
+      `${no} accepted: sales order ${so.no}`,
+    )
+    return so.no
+  },
+
+  /** A sales order without a quotation (e.g. a repeat order). Returns its number. */
+  createSalesOrder(v: Record<string, string>) {
+    const customer = state.customers.find((c) => c.code === v.customer_code)
+    const qty = Number(v.qty)
+    const error =
+      !customer ? 'Choose a customer'
+      : !finishedGoods(state.bom).includes(v.item_code) ? `${v.item_code || 'The item'} has no bill of materials`
+      : !(qty > 0) ? 'Quantity must be more than 0'
+      : !/^\d{4}-\d{2}-\d{2}$/.test(v.due_date ?? '') ? 'Give the due date'
+      : undefined
+    if (error) throw new Error(error)
+    const so: SalesOrder = {
+      no: nextNo('SO', state.salesOrders.map((o) => o.no)), customer_code: customer!.code, customer_name: customer!.name,
+      customer_ref: v.customer_ref || undefined, order_date: today(), due_date: v.due_date, status: 'Confirmed', lines: [{ item_code: v.item_code, qty }],
+    }
+    set(withOrders([...state.salesOrders, so], 'Sales order added'), `${so.no}: ${qty} ${v.item_code} for ${customer!.name}`)
+    return so.no
+  },
+
+  /** Shipped sales order -> Closed. */
+  closeSalesOrder(no: string) {
+    set({ salesOrders: state.salesOrders.map((o) => (o.no === no ? { ...o, status: 'Closed' as const } : o)) }, `${no} closed`)
   },
 
   importBom(records: BomRecord[]) {
     const byCode = new Map(state.items.map((i) => [i.code, i]))
-    records.flatMap((r) => r.items).forEach((i) => byCode.set(i.code, i))
+    // The BOM file has no weights: an item keeps the standard piece weight it had
+    records.flatMap((r) => r.items).forEach((i) => byCode.set(i.code, { ...i, std_weight_kg: i.std_weight_kg ?? byCode.get(i.code)?.std_weight_kg }))
     const lines = records.flatMap((r) => r.line ?? [])
     const parents = new Set(lines.map((l) => l.parent_code))
     set(
@@ -447,21 +586,22 @@ export const planning = {
     )
   },
 
-  /** One new demand line for a finished good that has a BOM. Same checks as the upload. */
-  addDemand(values: Record<string, string>) {
-    const [row] = checkDemand([{ 'Demand ID': values.id, Customer: values.customer_name, 'FG Code': values.item_code, Quantity: values.qty, 'Due date': values.due_date }], state)
-    const error =
-      row.error ??
-      (state.demand.some((d) => d.id === row.record.id) ? `Demand ID ${row.record.id} already exists`
-      : !finishedGoods(state.bom).includes(row.record.item_code) ? `${row.record.item_code} has no bill of materials`
-      : undefined)
-    if (error) throw new Error(error)
-    set({ demand: [...state.demand, row.record], stale: outOfDate('Demand added') }, `Demand ${row.record.id} added: ${row.record.item_code} × ${row.record.qty}`)
-    return row.record.id
-  },
-
+  /** Demand upload: each Demand ID becomes a Confirmed sales order; an open order with that customer reference is updated. */
   importDemand(demand: Demand[]) {
-    set({ demand, stale: outOfDate('Demand uploaded') }, `Demand uploaded: ${demand.length} lines`)
+    const orders = [...state.salesOrders]
+    let added = 0
+    for (const d of demand) {
+      const i = orders.findIndex((o) => o.status === 'Confirmed' && o.customer_ref === d.id)
+      const old = orders[i]
+      const so: SalesOrder = {
+        ...(old ?? { no: nextNo('SO', orders.map((o) => o.no)), order_date: today(), status: 'Confirmed' }),
+        customer_code: state.customers.find((c) => c.name === d.customer_name)?.code, customer_name: d.customer_name, customer_ref: d.id, due_date: d.due_date,
+        lines: [{ item_code: d.item_code, qty: d.qty, price: old?.lines.find((l) => l.item_code === d.item_code)?.price }],
+      }
+      if (old) orders[i] = so
+      else (orders.push(so), added++)
+    }
+    set(withOrders(orders, 'Demand uploaded'), `Demand uploaded: ${added} new and ${demand.length - added} updated sales orders`)
   },
 
   importStock(lines: StockLine[]) {
@@ -495,20 +635,38 @@ export interface CreateForm { title: string; save: string; intro?: string; field
 /** New-record forms the planning store supports, by source (the real API will describe these the same way). */
 export function planningForm(s: State, source: string): CreateForm | undefined {
   if (source === 'transfers') return transferForm(s)
-  if (source !== 'v_demand') return undefined
+  if (source !== 'v_quotations' && source !== 'v_sales_orders') return undefined
   const itemOf = new Map(s.items.map((i) => [i.code, i]))
-  const last = Math.max(0, ...s.demand.map((d) => Number(d.id.match(/(\d+)$/)?.[1] ?? 0)))
+  const head: FormField[] = [
+    { key: 'customer_code', label: 'Customer', type: 'select', options: s.customers.map((c) => ({ value: c.code, label: `${c.code} · ${c.name}` })) },
+    { key: 'item_code', label: 'Finished good', type: 'select', options: finishedGoods(s.bom).map((c) => ({ value: c, label: `${c} · ${itemOf.get(c)?.description ?? ''}` })) },
+    { key: 'qty', label: 'Quantity', type: 'number' },
+  ]
+  if (source === 'v_sales_orders')
+    return {
+      title: 'New sales order',
+      save: 'Confirm sales order',
+      intro: 'An order without a quotation, for example a repeat order. Confirmed orders are the demand MRP plans.',
+      fields: [...head, { key: 'due_date', label: 'Due date', type: 'date' }, { key: 'customer_ref', label: 'Customer reference', type: 'text' }],
+      create: (v) => planning.createSalesOrder(v),
+      done: (no) => `${no} confirmed. Run MRP to plan it.`,
+    }
+  const last = [...s.quotations].reverse().find((q) => ratesOf(q)) // rates of the latest costed quotation
+  const rate = (key: keyof Rates, label: string, hint: string): FormField => ({ key, label, type: 'number', value: last?.[key] != null ? String(last[key]) : undefined, hint })
   return {
-    title: 'New demand line',
-    save: 'Add demand line',
+    title: 'New quotation',
+    save: 'Cost and save',
+    intro: 'Material is costed from the sheet layout / tube nesting for this quantity (whole standard pieces at the cheapest supplier price), fabrication per kg of finished weight, then overhead and margin.',
     fields: [
-      { key: 'id', label: 'Demand ID', type: 'text', value: `DEM-${String(last + 1).padStart(3, '0')}` },
-      { key: 'customer_name', label: 'Customer', type: 'text', suggest: [...new Set(s.demand.map((d) => d.customer_name))] },
-      { key: 'item_code', label: 'Finished good', type: 'select', options: finishedGoods(s.bom).map((c) => ({ value: c, label: `${c} · ${itemOf.get(c)?.description ?? ''}` })) },
-      { key: 'qty', label: 'Quantity', type: 'number' },
-      { key: 'due_date', label: 'Due date', type: 'date' },
+      ...head,
+      { key: 'due_date', label: 'Needed by', type: 'date', hint: 'Becomes the sales order due date when accepted.' },
+      { key: 'valid_until', label: 'Valid until', type: 'date' },
+      rate('fab_rate_per_kg', 'Fabrication per kg', 'Per kg of finished weight.'),
+      rate('overhead_pct', 'Overhead %', 'On material + fabrication.'),
+      rate('margin_pct', 'Margin %', 'On cost.'),
     ],
-    create: (values) => planning.addDemand(values),
+    create: (v) => planning.createQuote(v),
+    done: (no) => `${no} saved as Draft. Open it to see the costing; Accept makes the sales order.`,
   }
 }
 
@@ -551,10 +709,44 @@ export function planningRows(s: State, source: string): Row[] | undefined {
       const status = (id: string) => (!planned.has(id) || s.stale ? 'Open' : ready(id) ? 'Ready to ship' : 'Planned')
       const customerOf = new Map(s.customers.map((c) => [c.name, c.code]))
       return s.demand.map((d) => ({
-        customer_code: customerOf.get(d.customer_name), ...d,
+        customer_code: s.salesOrders.find((o) => o.no === d.sales_order_no)?.customer_code ?? customerOf.get(d.customer_name), ...d,
         item_description: itemOf.get(d.item_code)?.description, uom: itemOf.get(d.item_code)?.uom, status: status(d.id),
       }))
     }
+    case 'v_quotations':
+      return s.quotations.map(({ lines, ...q }) => {
+        const sum = (k: 'material' | 'fabrication' | 'overhead' | 'cost') => total(lines.map((l) => l.costing?.[k]))
+        return {
+          ...q, items: lines.map((l) => l.item_code).join(', '), material: sum('material'), fabrication: sum('fabrication'), overhead: sum('overhead'),
+          cost: sum('cost'), amount: total(lines.map((l) => (l.price == null ? undefined : l.qty * l.price))),
+          sales_order_no: s.salesOrders.find((o) => o.quotation_no === q.no)?.no,
+        }
+      })
+    case 'quotation_lines':
+      return s.quotations.flatMap((q) =>
+        q.lines.map((l, i) => {
+          const c = l.costing
+          const amount = l.price == null ? undefined : clean(l.qty * l.price)
+          return {
+            id: `${q.no}-${i + 1}`, quotation_no: q.no, line: i + 1, item_code: l.item_code, description: itemOf.get(l.item_code)?.description,
+            qty: l.qty, uom: itemOf.get(l.item_code)?.uom, materials: c?.materials.map((m) => `${m.pieces} × ${m.item_code}`).join(', '),
+            weight_kg: c?.weight_kg, material: c?.material, fabrication: c?.fabrication, overhead: c?.overhead, cost: c?.cost, margin: c?.margin,
+            costed_price: c?.price, price: l.price, amount, profit: amount !== undefined && c?.cost !== undefined ? clean(amount - c.cost) : undefined,
+            missing: c?.missing.join('; ') || undefined,
+          }
+        }),
+      )
+    case 'v_sales_orders':
+      return s.salesOrders.map(({ lines, ...o }) => ({
+        ...o, items: lines.map((l) => l.item_code).join(', '), amount: total(lines.map((l) => (l.price == null ? undefined : l.qty * l.price))),
+      }))
+    case 'sales_order_lines':
+      return s.salesOrders.flatMap((o) =>
+        o.lines.map((l, i) => ({
+          id: `${o.no}-${i + 1}`, sales_order_no: o.no, line: i + 1, item_code: l.item_code, description: itemOf.get(l.item_code)?.description,
+          qty: l.qty, uom: itemOf.get(l.item_code)?.uom, price: l.price, amount: l.price == null ? undefined : clean(l.qty * l.price),
+        })),
+      )
     case 'planned_orders':
       return s.orders as unknown as Row[]
     case 'production_orders':
@@ -662,7 +854,7 @@ export const PLANNING_SOURCES = new Set([
   'items', 'v_stock', 'v_bom_lines', 'v_demand', 'planned_orders', 'production_orders', 'production_order_lines',
   'purchase_orders', 'purchase_order_lines', 'v_goods_receipts', 'purchase_returns', 'purchase_return_lines',
   'suppliers', 'customers', 'v_supplier_prices', 'item_groups', 'inspections', 'stock_movements',
-  'warehouses', 'transfers', 'transfer_lines',
+  'warehouses', 'transfers', 'transfer_lines', 'v_quotations', 'quotation_lines', 'v_sales_orders', 'sales_order_lines',
 ])
 
 // Status actions on the planning documents (entity `actions`, called through lib/api send)
@@ -673,6 +865,27 @@ type Action = {
   form?: (row: Row) => Pick<CreateForm, 'title' | 'save' | 'intro' | 'fields'> // asks for input first
 }
 const ACTIONS: Record<string, Record<string, Action>> = {
+  v_quotations: {
+    send: { from: ['Draft'], run: (r) => planning.setQuoteStatus(String(r.no), 'Sent'), note: 'Accept it when the customer orders.' },
+    accept: {
+      from: ['Draft', 'Sent'],
+      run: (r, v) => planning.acceptQuote(String(r.no), v),
+      note: 'A confirmed sales order was made. See Sales Orders; run MRP to plan it.',
+      form: (r) => ({
+        title: `Accept ${String(r.no)}`,
+        save: 'Make sales order',
+        intro: `${String(r.customer_name)} orders ${String(r.items)} as quoted. The sales order is the demand MRP plans.`,
+        fields: [
+          { key: 'due_date', label: 'Due date', type: 'date', value: r.due_date ? String(r.due_date) : undefined },
+          { key: 'customer_ref', label: 'Customer reference', type: 'text', hint: 'For example the customer purchase order number.' },
+        ],
+      }),
+    },
+    lose: { from: ['Draft', 'Sent'], run: (r) => planning.setQuoteStatus(String(r.no), 'Lost'), note: '' },
+  },
+  v_sales_orders: {
+    close: { from: ['Shipped'], run: (r) => planning.closeSalesOrder(String(r.no)), note: '' },
+  },
   purchase_orders: {
     receive: {
       from: ['Released'],

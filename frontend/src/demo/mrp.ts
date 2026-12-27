@@ -28,7 +28,7 @@ export interface BomLine {
   cut_allowance?: number | null // mm lost per cut (saw blade)
 }
 export interface StockLine { item_code: string; warehouse: string; on_hand: number; status?: 'Available' | 'In inspection' | 'Rejected' } // raw material: mm² or mm
-export interface Demand { id: string; customer_name: string; item_code: string; qty: number; due_date: string }
+export interface Demand { id: string; customer_name: string; item_code: string; qty: number; due_date: string; sales_order_no?: string; customer_ref?: string }
 export interface SupplierPrice { supplier_code: string; supplier_name: string; item_code: string; price: number; lead_time_days: number }
 
 /** A production order line: one BOM row of the order's item. */

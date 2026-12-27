@@ -19,7 +19,6 @@ export const MODULES: ModuleDef[] = [
     Engineering: [['Bills of Material', custom]],
   }),
   defineModule('planning', 'Planning', CalendarRange, 6, {
-    Demand: [['Customer Demand', list('demand')]], // replaced by sales orders in step 6
     MRP: [['MRP Run', custom], ['Planned Orders', custom]],
   }),
   defineModule('proc', 'Purchasing', ShoppingCart, 9, {

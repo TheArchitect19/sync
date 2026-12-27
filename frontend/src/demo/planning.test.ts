@@ -6,15 +6,18 @@ const TABLES: Record<string, unknown[]> = {
     { code: 'FG-1', description: 'Frame', item_type: 'Make', uom: 'EA', lead_time_days: 5 },
     { code: 'p1', description: 'pl*100', item_type: 'Make', uom: 'EA', lead_time_days: 0 },
     { code: 't1', description: 'T 600', item_type: 'Make', uom: 'EA', lead_time_days: 0 },
-    { code: 'PL', description: 'Plate', item_type: 'Buy', uom: 'mm²', lead_time_days: 0, std_length: 1000, std_width: 1000, std_thickness: 10 },
-    { code: 'T', description: 'Tube', item_type: 'Buy', uom: 'mm', lead_time_days: 0, std_length: 1000, std_thickness: 4 },
+    { code: 'PL', description: 'Plate', item_type: 'Buy', uom: 'mm²', lead_time_days: 0, std_length: 1000, std_width: 1000, std_thickness: 10, std_weight_kg: 78.5 },
+    { code: 'T', description: 'Tube', item_type: 'Buy', uom: 'mm', lead_time_days: 0, std_length: 1000, std_thickness: 4, std_weight_kg: 4 },
   ],
   bom_lines: [
     { parent_code: 'FG-1', component_code: 'p1', qty_per: 2, material: 'PL', thickness: 10, width: 100, length: 100, cut_allowance: 0 },
     { parent_code: 'FG-1', component_code: 't1', qty_per: 1, material: 'T', thickness: 4, width: 1, length: 600, cut_allowance: 0 },
   ],
   stock: [{ item_code: 'PL', warehouse: 'WH', on_hand: 0 }],
-  v_demand: [{ id: 'D1', customer_name: 'Acme', item_code: 'FG-1', qty: 10, due_date: '2099-01-31' }],
+  // Open sales orders are the demand MRP plans
+  v_quotations: [],
+  v_sales_orders: [{ no: 'SO-26-00001', customer_code: 'C-1', customer_name: 'Acme', customer_ref: 'D1', order_date: '2026-12-01', due_date: '2099-01-31', status: 'Confirmed' }],
+  v_doc_lines: [{ doc_no: 'SO-26-00001', line: 1, item_code: 'FG-1', qty: 10, price: 100 }],
   v_supplier_prices: [
     { supplier_code: 'S-1', supplier_name: 'Supplier One', item_code: 'PL', price: 50, lead_time_days: 10 },
     { supplier_code: 'S-1', supplier_name: 'Supplier One', item_code: 'T', price: 20, lead_time_days: 7 },
@@ -108,14 +111,15 @@ describe('planning store', () => {
   })
 
   it('serves customers, suppliers, prices and item groups; demand carries the customer code', () => {
-    expect(rows('v_demand')[0]).toMatchObject({ customer_name: 'Acme', customer_code: 'C-1' })
+    expect(rows('v_demand')[0]).toMatchObject({ id: 'SO-26-00001', sales_order_no: 'SO-26-00001', customer_name: 'Acme', customer_code: 'C-1' })
     expect(rows('customers').map((c) => c.code)).toEqual(['C-1'])
     expect(rows('v_supplier_prices').map((p) => p.id)).toEqual(['S-1|PL', 'S-1|T'])
     expect(rows('item_groups').find((g) => g.code === 'PLATE')).toMatchObject({ parent: 'RM', level: 2, parent_description: 'Raw material' })
   })
 
   it('GRN with inspection: stock waits in inspection, is not usable, and MRP does not buy it again', () => {
-    planning.importDemand([{ id: 'D2', customer_name: 'Acme', item_code: 'FG-1', qty: 20, due_date: '2099-03-31' }])
+    planning.importDemand([{ id: 'D1', customer_name: 'Acme', item_code: 'FG-1', qty: 20, due_date: '2099-03-31' }]) // updates the open order D1
+    expect(rows('v_sales_orders')).toMatchObject([{ no: 'SO-26-00001', customer_ref: 'D1', due_date: '2099-03-31', amount: 2000 }])
     planning.runMrp() // 10 FG-1 in stock: make 10, plates from stock, tube: 10 pieces of 600 = 10 bars of 1000
     const planned = planningState().orders.filter((o) => o.status === 'Planned')
     expect(planned.map((o) => [o.item_code, o.qty])).toEqual([['PL', 20], ['T', 10], ['FG-1', 10], ['T', 6000]])
@@ -151,5 +155,32 @@ describe('planning store', () => {
     expect(rows('stock_movements').filter((m) => m.item_code === 'T').slice(0, 4).map((m) => [m.type, m.status, m.qty])).toEqual([
       ['Purchase return', 'Rejected', -3000], ['Inspection', 'Rejected', 3000], ['Inspection', 'Available', 7000], ['Inspection', 'In inspection', -10000],
     ])
+  })
+
+  it('quotation: costed from layout / nesting × supplier price, fabrication per kg, overhead, margin; Accept makes a planned sales order', async () => {
+    const { planningForm, act } = await import('./planning')
+    const form = planningForm(planningState(), 'v_quotations')!
+    const values = { customer_code: 'C-1', item_code: 'FG-1', qty: '10', due_date: '2099-06-30', fab_rate_per_kg: '10', overhead_pct: '10', margin_pct: '20' }
+    expect(() => form.create({ ...values, margin_pct: '' })).toThrow(/must be numbers/)
+    expect(() => form.create({ ...values, item_code: 'PL' })).toThrow('PL has no bill of materials')
+    const no = form.create(values)
+    expect(no).toMatch(/^QT-\d\d-00001$/)
+
+    // 20 plates of 100×100: 1 sheet × 50; 10 tubes of 600: 10 bars × 20. Weight: 2 × 0.01 m² × 78.5 + 0.6 × 4 = 3.97 kg
+    expect(rows('quotation_lines')).toMatchObject([{
+      quotation_no: no, materials: '1 × PL, 10 × T', weight_kg: 3.97, material: 250, fabrication: 397, overhead: 64.7, cost: 711.7,
+      margin: 142.34, costed_price: 85.4, price: 85.4, amount: 854,
+    }])
+    expect(last('v_quotations')).toMatchObject({ no, status: 'Draft', cost: 711.7, amount: 854 })
+    expect(planningForm(planningState(), 'v_quotations')!.fields.find((f) => f.key === 'margin_pct')!.value).toBe('20') // last rates
+
+    const runs = planningState().runs.length
+    expect(act('v_quotations', last('v_quotations'), 'accept', { customer_ref: 'PO-77' }).status).toBe('Accepted')
+    const so = last('v_sales_orders')
+    expect(so).toMatchObject({ quotation_no: no, customer_code: 'C-1', customer_ref: 'PO-77', due_date: '2099-06-30', status: 'Confirmed', amount: 854 })
+    expect(last('v_quotations')).toMatchObject({ sales_order_no: so.no })
+    expect(planningState().demand.find((d) => d.id === so.no)).toMatchObject({ item_code: 'FG-1', qty: 10, due_date: '2099-06-30' })
+    expect([runs > 0, planningState().stale]).toEqual([true, 'Sales order added'])
+    expect(() => act('v_quotations', last('v_quotations'), 'accept')).toThrow(/not possible/)
   })
 })

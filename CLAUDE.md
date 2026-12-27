@@ -211,7 +211,7 @@ The menu (`src/modules/index.ts`) has only what the client uses today. Legend: *
 | 1 | **Home** (`home`) | *Overview:* Dashboard B (process strip RFQ → invoice, KPI tiles, needs attention) |
 | 2 | **Sales** (`sales`) | *Orders:* Quotations L (costed: material from the MRP layout / nesting engine × supplier price, fabrication per kg, overhead, margin), Sales Orders L · *Customers:* Customers L |
 | 3 | **Items & Engineering** (`master`) | *Items:* Items L (overview screen), Item Groups *(2)* · *Engineering:* Bills of Material P |
-| 4 | **Planning** (`planning`) | *Demand:* Customer Demand L (replaced by sales orders in step 6) · *MRP:* MRP Run P, Planned Orders P |
+| 4 | **Planning** (`planning`) | *MRP:* MRP Run P, Planned Orders P (demand = open sales orders) |
 | 5 | **Purchasing** (`proc`) | *Buying:* Purchase Requisitions L (non-MRP buys), Purchase Orders L, Purchase Returns L · *Suppliers:* Suppliers L, Supplier Prices L |
 | 6 | **Warehouse** (`wh`) | *Inbound:* Goods Receipts L, Inspections *(3)* · *Stock:* Stock On Hand L, Transfers L, Stock Movements *(3)* · *Setup:* Warehouses L (Main Store, Shop Floor, FG Store) |
 | 7 | **Production** (`mfg`) | *Production:* Production Orders L (cutting + assembly) |
@@ -329,8 +329,16 @@ interface EntityDef {
 - **MRP demo = small front-end module `src/demo/`** (decided with the user): `mrp.ts` (pure engine),
   `import.ts` (upload formats + row checks), `planning.ts` (store: loads items / BOM / stock / demand
   from the database once, then uploads, MRP runs and releases live in the browser; a refresh starts over).
-  `api.ts` serves the planning lists (`items`, `v_bom_lines`, `v_stock`, `v_demand`,
-  `production_orders`, `production_order_lines`, `purchase_orders`, `purchase_order_lines`) from that store. Nothing is written to the database.
+  `api.ts` serves the planning lists (`items`, `v_bom_lines`, `v_stock`, `v_demand`, `v_quotations`, `quotation_lines`,
+  `v_sales_orders`, `sales_order_lines`, `production_orders`, `production_order_lines`, `purchase_orders`,
+  `purchase_order_lines`, …: `PLANNING_SOURCES`) from that store. Nothing is written to the database.
+  **Demand = the lines of Confirmed sales orders** (`demandOf`), one demand per line, id = the sales order number.
+  **Quotation costing** (`demo/costing.ts`, pure): material = the whole standard pieces MRP buys for the quoted
+  quantity from zero stock × the cheapest supplier price; finished weight = each part's Actual material × the standard
+  piece weight per mm² / mm; fabrication = weight × rate per kg; overhead % on material + fabrication; margin % on cost;
+  price per unit = (cost + margin) ÷ qty. A missing price, size or weight leaves the money absent and says why. A new
+  quotation takes the rates of the latest costed one; its costing is saved as quoted. *Accept* (asks due date and
+  customer reference) makes a Confirmed sales order.
   Tests: `pnpm test` (Vitest) covers engine, checks and store.
 - **Business rules never live in components.** They belong in `src/demo/` now and the real API later.
 - `can(capability)` is added with the first gated action (returns `true` until auth exists).
@@ -393,7 +401,7 @@ Planned dates are the planning engine's output, so they are not "estimated" date
 | File | Columns |
 |---|---|
 | BOM | FG · FG desc · Level · Item no · Section/desc · Parts · Thickness · Width · Length in mm · Qty · Wastage · Std length · Std width · Std thickness · Cut allowance · Lead time (days) |
-| Demand | Demand ID · Customer · FG Code · Quantity · Due date |
+| Demand | Demand ID · Customer · FG Code · Quantity · Due date (each Demand ID becomes a Confirmed sales order with that customer reference; an open order with the same reference is updated) |
 | Stock | Item · Warehouse · On hand (pieces; mm² for plates; mm for tubes) |
 
 The header row is found automatically (title rows above it are skipped), so the client's own template uploads
@@ -410,8 +418,12 @@ sizes for one material, a sub-assembly with no rows below it, loops. Import is b
   (pl10, 54 × 135 × 1), `pl2941` (pl12, 120 × 207 × 1), `pl2943` (pl8, 207 × 250 × 2). The sheet shows Wastage 10% on plates; it is not used.
 - Standard sizes (client, 19-Dec-2026; per item later): plates 3000 × 1250 for pl8 / pl10 / pl12, tube 12000 mm (test value).
   Test suppliers: S-2001 plates (lead 10), S-2002 tube (lead 7). Stock 0. Customer C-1001 Apex Controls.
+  Standard piece weights (test, steel 7850 kg/m³): pl12 353.25, pl10 294.375, pl8 235.5, tube 220 kg (18.34 kg/m).
+  Quotation rates (seed): fabrication 25 per kg, overhead 12 %, margin 18 %.
   Warehouses: WH-MAIN Main Store (receiving), WH-SHOP Shop Floor (production), WH-FG FG Store (finished goods).
-- Demand: `DEM-001` Apex Controls, SR130 × 500, due 15-Feb-2027.
+- Demand: sales order `SO-26-00012` (customer reference `DEM-001`, from quotation QT-26-00031) Apex Controls, SR130 × 500,
+  due 15-Feb-2027, the only Confirmed order (SO-26-00008 and SO-26-00013 are Shipped). Costed at the seed rates:
+  material 4,942,300 (181 bars + 15 + 1 + 14 sheets), 95.918 kg per beam.
 - Expected MRP result: 1 assembly order (500) + 4 cutting orders (tube 181 bars, pl12 15, pl10 1, pl8 14 sheets) and 4 purchases: pl12 15 × 3000×1250 (14.07 needed: pl2938 72 /
   pl2939 132 / pl2941 150 per sheet), pl8 14 (13.89: 72 per sheet), pl10 1 (0.99: 506 per sheet), tube 181 × 12000
   (offcut 17,500 mm). `mrp.test.ts` checks this. The client's own layout with a 3 mm gap gives 17 pl12 by the same method.
@@ -457,7 +469,8 @@ a start date in the past) · **Session** one screen opened in a tab.
 - Follow the **Karpathy guidelines** skill (`.claude/skills/karpathy-guidelines/SKILL.md`): think
   before coding and state assumptions, simplicity first, surgical changes, and verifiable success criteria.
 - Build **step by step** (§8). Show the result and wait for approval before the next step.
-  Current plan: step 1 done (lean menu), step 2 done (overview screens), step 3 done (GRN + inspection), step 4 done (transfers + shop floor), step 5 done (cutting + assembly orders, awaiting review). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
+  Current plan: step 1 done (lean menu), step 2 done (overview screens), step 3 done (GRN + inspection), step 4 done (transfers + shop floor), step 5 done (cutting + assembly orders), step 6 done (costed quotation → sales order → demand, awaiting review;
+  needs `pnpm db:setup` once for the new seed columns). Earlier status: Phase 0 ✓, Phase 1 ✓, Phase 3 ✓ (Planning Cockpit, MRP Run, Planned Orders with side
   panel and bulk release, Production / Purchase Orders, Data Import for BOM / demand / stock).
   Phase 2 extras done: record detail tabs (`?id=`, General + sub-grid tabs from entity `lines`, `Related ▾`),
   link cells between records, the BOM tree view (`features/mfg/bom.tsx`, `demo/bom.ts`), and the

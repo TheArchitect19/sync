@@ -21,7 +21,7 @@ export function Cockpit() {
   const steps: Step[] = [
     { title: 'Bill of Materials', meta: `${finishedGoods.size} finished goods · ${s.bom.length} lines`, done: s.bom.length > 0, onClick: () => open('master.bills-of-material') },
     { title: 'Inventory', meta: `${s.stock.length} stock lines`, done: true, onClick: () => open('wh.stock-on-hand') },
-    { title: 'Demand', meta: `${s.demand.length} demand lines`, done: s.demand.length > 0, onClick: () => open('planning.customer-demand') },
+    { title: 'Sales orders', meta: `${s.demand.length} open order lines`, done: s.demand.length > 0, onClick: () => open('sales.sales-orders') },
     { title: 'Run MRP', meta: !s.runs.length ? 'Not run yet' : s.stale ? 'Inputs changed, re-run' : `Last run ${s.runs[0].at.slice(11)}`, done: ran, onClick: () => open('planning.mrp-run') },
     { title: 'Release orders', meta: s.orders.length ? `${released.length} of ${s.orders.length} released` : 'Waiting for MRP', done: ran && planned.length === 0, onClick: () => open('planning.planned-orders') },
   ]
