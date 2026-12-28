@@ -52,14 +52,14 @@ export function MrpRun() {
           <label className={field}>Planning date<input className={input} value={fmtDate(today())} readOnly /></label>
           <label className={field}>Horizon<select className={input}><option>90 days</option><option>180 days</option></select></label>
           <label className={field}>Lot sizing<select className={input}><option>Exactly what is needed: plates by sheet layout (no gap), tubes by nesting</option></select></label>
-          <label className={field}>Demand source<select className={input}><option>All open customer demand</option></select></label>
+          <label className={field}>Demand source<select className={input}><option>All open sales orders</option></select></label>
         </div>
         <div className="flex flex-wrap items-center gap-3 border-t border-line2 px-4 py-3">
           <Button variant="primary" className="h-10 px-5 text-sm" onClick={execute} disabled={phase !== null}>
             <Play /> {phase !== null ? 'Running…' : last ? 'Re-run MRP' : 'Execute MRP'}
           </Button>
           <span className="text-xs text-faint">
-            Uses {s.demand.length} demand lines, {s.bom.length} BOM lines and {s.stock.length} stock lines. Released orders count as supply. Standard sizes come from the BOM.
+            Uses {s.demand.length} open sales order lines, {s.bom.length} BOM lines and {s.stock.length} stock lines. Released orders count as supply. Standard sizes come from the BOM.
           </span>
         </div>
       </Card>

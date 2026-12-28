@@ -7,11 +7,8 @@ type Rule = { from: string[]; to: string }
 
 /** Per source (table/view): its key column and which action moves which status to which. */
 const DOCS: Record<string, { key: string; actions: Record<string, Rule> }> = {
-  v_quotations: { key: 'no', actions: { send: { from: ['Draft'], to: 'Sent' }, accept: { from: ['Sent'], to: 'Accepted' }, lose: { from: ['Sent'], to: 'Lost' } } },
-  v_sales_orders: { key: 'no', actions: { close: { from: ['Shipped'], to: 'Closed' } } },
   v_purchase_requisitions: { key: 'no', actions: { approve: { from: ['Draft'], to: 'Approved' }, reject: { from: ['Draft'], to: 'Rejected' } } },
   v_shipments: { key: 'no', actions: { pick: { from: ['Planned'], to: 'Picked' }, ship: { from: ['Picked'], to: 'Shipped' } } },
-  transfers: { key: 'no', actions: { dispatch: { from: ['Draft'], to: 'In transit' }, receive: { from: ['In transit'], to: 'Received' } } },
 }
 
 let changed = new Map<string, string>() // `${source}|${key}` -> new status

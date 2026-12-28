@@ -34,6 +34,16 @@ describe('checkBom (client layout)', () => {
     expect(rows[2].record.items[1]).toMatchObject({ code: 'TSR200x100x4.0', item_type: 'Buy', uom: 'mm', std_length: 12000, std_width: null })
   })
 
+  it('gives uploaded items a default group by the kind of row they come from', () => {
+    const rows = bomRows(
+      ['FG-9', 'Frame', 0], ['FG-9', 'Frame', 1, 'SA-1', 'Bracket', '', '', '', '', 2],
+      ['FG-9', 'Frame', 2, 'p1', 'pl12*100', 'pl12', 12, 100, 100, 4, '', 3000, 1250, 12],
+      ['FG-9', 'Frame', 2, 't1', 'T 600', 'T', 4, 1, 600, 1, '', 12000, '', 4],
+    )
+    const groups = rows.flatMap((r) => r.record.items.map((i) => `${i.code}:${i.item_group}`))
+    expect(groups).toEqual(['FG-9:FG', 'SA-1:SA', 'p1:PART', 'pl12:PLATE', 't1:PART', 'T:TUBE'])
+  })
+
   it('nests levels: a level 2 row belongs to the level 1 sub-assembly above it', () => {
     const rows = bomRows(['FG-9', 'Frame', 0], ['FG-9', 'Frame', 1, 'SA-1', 'Bracket', '', '', '', '', 2], ['FG-9', 'Frame', 2, 'p1', 'pl12*100', 'pl12', 12, 100, 100, 4])
     expect(rows.map((r) => r.error)).toEqual([undefined, undefined, undefined])

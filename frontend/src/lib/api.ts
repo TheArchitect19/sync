@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { act, allowed, useDocumentChanges, withChanges } from '@/demo/documents'
-import { PLANNING_SOURCES, act as planningAct, canAct as planningCanAct, planningForm, planningRows, usePlanning, type CreateForm } from '@/demo/planning'
+import { PLANNING_SOURCES, act as planningAct, actionForm as planningActionForm, canAct as planningCanAct, planningForm, planningRows, usePlanning, type CreateForm } from '@/demo/planning'
 import { NOT_CONFIGURED, fetchRows } from './db'
 
 // The one entry point for screens. Planning data comes from the in-browser MRP demo (src/demo),
@@ -12,8 +12,12 @@ type Row = Record<string, unknown>
 /** Status actions on a record of a source (entity `actions`): may it run now, and run it (new status + where to see the effect). */
 export const canSend = (source: string, row: Row, action: string) =>
   PLANNING_SOURCES.has(source) ? planningCanAct(source, row, action) : allowed(source, row, action)
-export const send = (source: string, row: Row, action: string): { status: string; note?: string } =>
-  PLANNING_SOURCES.has(source) ? planningAct(source, row, action) : { status: act(source, row, action) }
+export const send = (source: string, row: Row, action: string, values?: Record<string, string>): { status: string; note?: string } =>
+  PLANNING_SOURCES.has(source) ? planningAct(source, row, action, values) : { status: act(source, row, action) }
+
+/** The form an action asks for first (e.g. Inspection required on a goods receipt), or undefined when it runs at once. */
+export const actionForm = (source: string, row: Row, action: string) =>
+  PLANNING_SOURCES.has(source) ? planningActionForm(source, row, action) : undefined
 
 /** The form for adding a record to a source, or undefined when the source cannot be added to. `create` returns the new key. */
 export type { CreateForm }

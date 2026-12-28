@@ -15,7 +15,7 @@ export interface Step {
 export function StepStrip({ steps }: { steps: Step[] }) {
   const next = steps.findIndex((s) => !s.done)
   return (
-    <div className="mb-4 grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-5">
+    <div className="mb-4 grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-2.5">
       {steps.map((step, i) => {
         const state = step.done ? 'done' : i === next ? 'next' : 'todo'
         return (
@@ -45,7 +45,7 @@ export function StepStrip({ steps }: { steps: Step[] }) {
   )
 }
 
-export function Kpi({ icon: Icon, label, value, tone, onClick }: { icon: LucideIcon; label: string; value: number; tone?: string; onClick: () => void }) {
+export function Kpi({ icon: Icon, label, value, tone, onClick }: { icon: LucideIcon; label: string; value: number | string; tone?: string; onClick: () => void }) {
   return (
     <button onClick={onClick} className="rounded-xl border border-line bg-surface px-4 py-3 text-left hover:border-[#c5cde0]">
       <span className="flex items-center gap-1.5 text-xs text-muted">

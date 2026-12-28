@@ -8,6 +8,12 @@ import { cn } from '@/lib/cn'
 const ALL = [...SESSIONS.values()]
 
 /** Ctrl/⌘ K: find any session by title, module or group. Empty query shows recent sessions. */
+/** Exact title first, then titles that start with / contain the query, then module or group matches. */
+const rank = (title: string, needle: string) => {
+  const t = title.toLowerCase()
+  return t === needle ? 0 : t.startsWith(needle) ? 1 : t.includes(needle) ? 2 : 3
+}
+
 export function CommandPalette({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState('')
   const [index, setIndex] = useState(0)
@@ -16,7 +22,8 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 
   const needle = q.trim().toLowerCase()
   const results = needle
-    ? ALL.filter((s) => `${s.title} ${moduleOf(s).title} ${s.group}`.toLowerCase().includes(needle)).slice(0, 10)
+    ? ALL.filter((s) => `${s.title} ${moduleOf(s).title} ${s.group}`.toLowerCase().includes(needle))
+        .sort((a, b) => rank(a.title, needle) - rank(b.title, needle)).slice(0, 10)
     : recent.flatMap((id) => SESSIONS.get(id) ?? [])
 
   const go = (i: number) => {

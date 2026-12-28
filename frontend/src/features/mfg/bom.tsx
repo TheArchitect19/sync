@@ -52,7 +52,7 @@ export function BillsOfMaterial() {
       actions={
         <>
           <Button onClick={() => setFlat(!flat)}>{flat ? <><ListTree /> Tree view</> : <><Rows3 /> All lines</>}</Button>
-          <Button variant="primary" onClick={() => open('tools.data-import')}><Upload /> Upload BOM</Button>
+          <Button variant="primary" onClick={() => open('admin.data-import')}><Upload /> Upload BOM</Button>
         </>
       }
     />

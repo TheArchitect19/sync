@@ -14,10 +14,10 @@ const TONES: Record<Tone, string> = {
 // Status words -> colour by meaning (root CLAUDE.md §3.6). Unknown words are neutral.
 const STATUS_TONE: Record<string, Tone> = {
   Active: 'ok', Released: 'ok', Done: 'ok', Valid: 'ok', Accepted: 'ok', Confirmed: 'ok', Approved: 'ok',
-  Ordered: 'ok', Received: 'ok', Posted: 'ok', Shipped: 'ok', Completed: 'ok', 'Ready to ship': 'ok',
-  Open: 'warn', Pending: 'warn', Sent: 'warn', Picked: 'warn', 'In transit': 'warn',
+  Ordered: 'ok', Received: 'ok', Posted: 'ok', Shipped: 'ok', Completed: 'ok', 'Ready to ship': 'ok', Paid: 'ok', Balanced: 'ok',
+  Open: 'warn', Pending: 'warn', Sent: 'warn', Picked: 'warn', 'In transit': 'warn', 'Part paid': 'warn', 'Awaiting approval': 'warn',
   Planned: 'info', Draft: 'info',
-  Late: 'bad', Blocked: 'bad', Error: 'bad', Inactive: 'bad', Lost: 'bad', Rejected: 'bad',
+  Late: 'bad', Blocked: 'bad', Error: 'bad', Inactive: 'bad', Lost: 'bad', Rejected: 'bad', 'Out of balance': 'bad',
 }
 
 export function Tag({ tone = 'neutral', children }: { tone?: Tone; children: ReactNode }) {
