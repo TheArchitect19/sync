@@ -10,7 +10,7 @@ const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   beforeLoad: () => {
-    const start = String(savedSettings('options.preferences').startSession ?? '') // Options › Preferences
+    const start = String(savedSettings('admin.preferences').startSession ?? '') // Options › Preferences
     throw redirect({ to: '/s/$sessionId', params: { sessionId: SESSIONS.has(start) ? start : HOME } })
   },
 })

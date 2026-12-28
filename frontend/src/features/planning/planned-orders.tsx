@@ -33,18 +33,18 @@ export function PlannedOrders() {
   const release = (ids: string[]) => {
     const n = planning.release(ids)
     setSelected(new Set())
-    toast(`Released ${n.Production} production and ${n.Purchase} purchase order(s), one per supplier. See Production / Purchase Orders.`)
+    toast(`Released ${n.Production} production and ${n.Purchase} purchase order(s), one per supplier${n.Waiting ? `; ${n.Waiting} wait for approval (Approval Requests)` : ''}. See Production / Purchase Orders.`)
   }
 
   const fields: FieldDef<PlannedOrder>[] = [
     { key: 'id', label: 'Planned order' },
     { key: 'item_code', label: 'Item', render: (o) => <ItemCell code={o.item_code} description={o.description} /> },
-    { key: 'kind', label: 'Type', render: (o) => <KindTag kind={o.kind} /> },
+    { key: 'kind', label: 'Type', render: (o) => <KindTag order={o} /> },
     { key: 'level', label: 'Level', type: 'number', render: (o) => (o.kind === 'Production' ? o.level : '') },
     { key: 'gross', label: 'Required', type: 'number' },
     { key: 'from_stock', label: 'From stock', type: 'number', render: (o) => (o.from_stock ? `−${fmtNum(o.from_stock)}` : '0') },
     { key: 'qty', label: 'To make / buy', type: 'number', render: (o) => <><b>{fmtNum(o.qty)}</b> <span className="text-[11px] text-faint">{o.uom}</span></> },
-    { key: 'buy', label: 'Supplier gets (mm)', render: (o) => buyText(o) },
+    { key: 'buy', label: 'Sheets / bars (mm)', render: (o) => (o.std_count ? `${fmtNum(o.std_count)} to cut from` : buyText(o)) },
     { key: 'supplier_name', label: 'Supplier' },
     { key: 'start_date', label: 'Order / start by', type: 'date', render: (o) => <span className={cn(o.exception && o.status === 'Planned' && 'font-semibold text-bad')}>{fmtDate(o.start_date)}</span> },
     { key: 'due_date', label: 'Needed by', type: 'date' },
@@ -132,7 +132,7 @@ export function PlannedOrders() {
           items={s.items}
           onRelease={(id) => release([id])}
           onClose={() => setFocus(null)}
-          onOpenBom={() => open('mfg.bills-of-material')}
+          onOpenBom={() => open('master.bills-of-material')}
         />
       </div>
     </div>

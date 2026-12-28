@@ -15,7 +15,7 @@ import { cn } from '@/lib/cn'
 type Loaded = { name: string; rows: Checked<unknown>[] }
 type Inputs = { items: Item[]; bom: BomLine[]; stock: StockLine[]; demand: Demand[] }
 
-const TARGET: Record<ImportKind, string> = { bom: 'mfg.bills-of-material', demand: 'planning.customer-demand', stock: 'wh.stock-on-hand' }
+const TARGET: Record<ImportKind, string> = { bom: 'master.bills-of-material', demand: 'sales.sales-orders', stock: 'wh.stock-on-hand' }
 
 function check(kind: ImportKind, raw: Raw[], s: Inputs): Checked<unknown>[] {
   return kind === 'bom' ? checkBom(raw, s) : kind === 'demand' ? checkDemand(raw, s) : checkStock(raw, s)
@@ -24,7 +24,7 @@ function check(kind: ImportKind, raw: Raw[], s: Inputs): Checked<unknown>[] {
 /** Current data in the upload format, so the template doubles as a working sample. */
 function templateRows(kind: ImportKind, s: Inputs): (string | number)[][] {
   const itemOf = new Map(s.items.map((i) => [i.code, i]))
-  if (kind === 'demand') return s.demand.map((d) => [d.id, d.customer_name, d.item_code, d.qty, d.due_date])
+  if (kind === 'demand') return s.demand.map((d) => [d.customer_ref ?? d.id, d.customer_name, d.item_code, d.qty, d.due_date])
   if (kind === 'stock') return s.stock.map((x) => [x.item_code, x.warehouse, x.on_hand])
   const blank = (v: unknown) => (v === null || v === undefined ? '' : (v as string | number))
   return topLevelParents(s.bom).flatMap((fg) => {
@@ -79,7 +79,7 @@ export function DataImport() {
   const loadSample = () => {
     planning.loadSample()
     toast('Sample loaded: SR130 Beam BOM and demand DEM-001 × 500. Run MRP next.')
-    open('planning.planning-cockpit')
+    open('home.dashboard')
   }
 
   if (s.status !== 'ready') return <DataState loading={s.status !== 'error'} error={s.error} />

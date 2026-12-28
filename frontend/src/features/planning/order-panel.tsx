@@ -42,7 +42,7 @@ export function OrderPanel({ order, orders, demand, items, onRelease, onClose, o
     }
   }
   const late = order.status === 'Planned' && !!order.exception
-  const verb = order.kind === 'Production' ? 'produce' : 'buy'
+  const verb = order.operation === 'Cutting' ? 'cut' : order.kind === 'Production' ? 'produce' : 'buy'
 
   return (
     <aside className={aside}>
@@ -75,8 +75,9 @@ export function OrderPanel({ order, orders, demand, items, onRelease, onClose, o
       </div>
       {order.kind === 'Production' ? (
         <>
-          <div className={heading}>Parts and material (Actual)</div>
+          <div className={heading}>{order.operation === 'Cutting' ? `Parts cut from ${order.item_code} (Actual)` : 'Parts and sub-assemblies used'}</div>
           <PartLines order={order} />
+          {order.std_count !== undefined && <Row label="Whole sheets / bars to cut from" value={fmtNum(order.std_count)} />}
         </>
       ) : (
         <>

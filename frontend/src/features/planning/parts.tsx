@@ -1,11 +1,17 @@
-import { Factory, ShoppingCart, TriangleAlert, CircleCheck } from 'lucide-react'
+import { Factory, Scissors, ShoppingCart, TriangleAlert, CircleCheck } from 'lucide-react'
 import type { PlannedOrder } from '@/demo/mrp'
 import { RecordLink } from '@/components/ui/data-grid'
 import { fmtNum } from '@/lib/format'
 import { Tag } from '@/components/ui/tag'
 
-export function KindTag({ kind }: { kind: PlannedOrder['kind'] }) {
-  return kind === 'Production' ? (
+export function KindTag({ order }: { order: PlannedOrder }) {
+  if (order.operation === 'Cutting')
+    return (
+      <Tag>
+        <Scissors className="size-3" /> Cut
+      </Tag>
+    )
+  return order.kind === 'Production' ? (
     <Tag>
       <Factory className="size-3" /> Make
     </Tag>
@@ -20,7 +26,7 @@ export function OrderStatus({ order }: { order: PlannedOrder }) {
   if (order.status !== 'Planned')
     return (
       <span className="inline-flex items-center gap-2">
-        <Tag tone="ok">
+        <Tag tone={order.status === 'Awaiting approval' ? 'warn' : 'ok'}>
           <CircleCheck className="size-3" /> {order.status}
         </Tag>
         <span className="font-mono text-[11.5px] text-faint">{order.order_no}</span>

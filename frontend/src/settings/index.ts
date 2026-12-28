@@ -44,13 +44,13 @@ export const SETTINGS: Record<string, SettingsDef> = {
       },
     ],
   },
-  'options.preferences': {
+  'admin.preferences': {
     subtitle: 'Your personal settings, saved in this browser.',
     groups: [
       {
         title: 'Start',
         fields: [
-          { key: 'startSession', label: 'Start session', type: 'select', default: 'planning.planning-cockpit', options: builtSessions, hint: 'Opens when you go to the home page.' },
+          { key: 'startSession', label: 'Start session', type: 'select', default: 'home.dashboard', options: builtSessions, hint: 'Opens when you go to the home page.' },
         ],
       },
       {

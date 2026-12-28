@@ -18,7 +18,7 @@ export function PlaceholderSession({ session }: { session: SessionDef }) {
         <Icon className="size-8 text-accent" />
         <h2 className="m-0 text-base font-semibold">Coming in phase {session.phase}</h2>
         <p className="m-0 max-w-md text-muted">
-          This session is in the menu so the whole ERP can be explored. It will be built in phase {session.phase} of the plan.
+          This screen is part of the plan and will be built in phase {session.phase}.
         </p>
         {siblings.length > 0 && (
           <div className="mt-5">

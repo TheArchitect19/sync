@@ -3,9 +3,10 @@ import { usePlanning } from '@/demo/planning'
 import { Kbd } from '@/components/ui/button'
 
 export function StatusBar({ openCount }: { openCount: number }) {
-  const { runs, stale, status, error } = usePlanning()
+  const { runs, stale, status, error, source } = usePlanning()
   const data =
-    status === 'ready' ? { tone: 'text-ok', text: 'Demo data connected' }
+    status === 'ready' && source === 'sample' ? { tone: 'text-warn', text: 'Sample data (database not reachable)' }
+    : status === 'ready' ? { tone: 'text-ok', text: 'Demo data connected' }
     : error === NOT_CONFIGURED ? { tone: 'text-warn', text: 'Demo data not connected' }
     : error ? { tone: 'text-bad', text: 'Demo data error' }
     : { tone: '', text: 'Connecting…' }

@@ -41,7 +41,7 @@ export function DashboardSession({ session }: { session: SessionDef }) {
       )}
       <KpiRow>
         {def.kpis.map((k) => (
-          <Kpi key={k.label} icon={k.icon} label={k.label} value={rows(k).length} tone={TONE[k.tone ?? '']} onClick={() => open(k.session)} />
+          <Kpi key={k.label} icon={k.icon} label={k.label} value={rows(k).length} tone={rows(k).length ? TONE[k.tone ?? ''] : undefined} onClick={() => open(k.session)} />
         ))}
       </KpiRow>
       {def.attention && (

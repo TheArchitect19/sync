@@ -26,21 +26,43 @@ const base: MrpInput = {
 const stock = (item_code: string, on_hand: number): StockLine => ({ item_code, warehouse: 'WH', on_hand })
 const buyOf = (input: MrpInput, code: string) => runMrp(input).find((o) => o.kind === 'Purchase' && o.item_code === code)!
 
-describe('production order (client sheet: Planned Production Order)', () => {
-  it('one order for 500 with Actual = net qty per FG × 500 per part, no wastage added', () => {
-    const [mo, ...rest] = runMrp(base)
-    expect(mo).toMatchObject({ kind: 'Production', item_code: 'SR130', qty: 500, level: 0, peg: 'DEM-001' })
-    expect(mo.lines!.map((l) => [l.part, l.net_per_fg, l.actual])).toEqual([
-      ['a2295', 3825, 1912500], ['a2450', 484, 242000], ['pl2938', 51750, 25875000], ['pl2939', 27945, 13972500],
-      ['pl2940', 7290, 3645000], ['pl2941', 24840, 12420000], ['pl2943', 103500, 51750000],
+const production = (input: MrpInput) => runMrp(input).filter((o) => o.kind === 'Production')
+const assembly = (input: MrpInput) => production(input).find((o) => o.operation === 'Assembly')!
+const cutting = (input: MrpInput) => production(input).filter((o) => o.operation === 'Cutting')
+
+describe('production orders (client sheet: Planned Production Order)', () => {
+  it('SR130 × 500 = 1 assembly + 4 cutting orders, cutting first', () => {
+    const orders = production(base)
+    expect(orders.map((o) => [o.operation, o.item_code])).toEqual([
+      ['Cutting', 'TSR200x100x4.0'], ['Cutting', 'pl12'], ['Cutting', 'pl10'], ['Cutting', 'pl8'], ['Assembly', 'SR130'],
     ])
-    expect(rest.every((o) => o.kind === 'Purchase')).toBe(true)
+    expect(assembly(base)).toMatchObject({ item_code: 'SR130', qty: 500, level: 0, peg: 'DEM-001' })
+  })
+
+  it('cutting order per material: parts, pieces, Actual = net qty per FG × 500, whole sheets / bars; due when assembly starts', () => {
+    const mo = assembly(base)
+    const cuts = cutting(base)
+    expect(cuts.flatMap((c) => c.lines!.map((l) => [c.item_code, l.part, l.net_per_fg, l.actual]))).toEqual([
+      ['TSR200x100x4.0', 'a2295', 3825, 1912500], ['TSR200x100x4.0', 'a2450', 484, 242000],
+      ['pl12', 'pl2938', 51750, 25875000], ['pl12', 'pl2939', 27945, 13972500], ['pl12', 'pl2941', 24840, 12420000],
+      ['pl10', 'pl2940', 7290, 3645000], ['pl8', 'pl2943', 103500, 51750000],
+    ])
+    expect(cuts.map((c) => [c.qty, c.std_count])).toEqual([[1500, 181], [1500, 15], [500, 1], [1000, 14]])
+    expect(cuts.every((c) => c.peg === mo.id && c.due_date === mo.start_date && c.level === 0)).toBe(true)
+  })
+
+  it('assembly uses every part in pieces and the sub-assemblies', () => {
+    expect(assembly(base).lines!.map((l) => [l.part, l.actual, l.uom])).toEqual([
+      ['a2295', 500, 'EA'], ['a2450', 1000, 'EA'], ['pl2938', 500, 'EA'], ['pl2939', 500, 'EA'], ['pl2940', 500, 'EA'], ['pl2941', 500, 'EA'], ['pl2943', 1000, 'EA'],
+    ])
   })
 
   it('finished goods and already-cut parts in stock reduce what is made and cut', () => {
-    const [mo] = runMrp({ ...base, stock: [stock('SR130', 20), stock('a2450', 100)] })
-    expect(mo).toMatchObject({ gross: 500, from_stock: 20, qty: 480 })
-    expect(mo.lines!.find((l) => l.part === 'a2450')).toMatchObject({ pieces: 960, from_stock: 100, actual: 860 * 242 })
+    const input = { ...base, stock: [stock('SR130', 20), stock('a2450', 100)] }
+    expect(assembly(input)).toMatchObject({ gross: 500, from_stock: 20, qty: 480 })
+    const tube = cutting(input)[0]
+    expect(tube.lines!.find((l) => l.part === 'a2450')).toMatchObject({ pieces: 960, from_stock: 100, actual: 860 * 242 })
+    expect(tube).toMatchObject({ gross: 1440, from_stock: 100, qty: 1340 })
   })
 })
 
@@ -73,16 +95,23 @@ describe('purchase (client sheet: Planned purchase order)', () => {
     expect(tsr.patterns![0]).toMatchObject({ count: 166, cuts: [{ length: 3825, count: 3 }, { length: 242, count: 2 }], offcut: 41 })
   })
 
-  it('one planned purchase per material, needed when production starts, with the supplier', () => {
+  it('one planned purchase per material, needed when its cutting order starts, with the supplier', () => {
     const orders = runMrp(base)
-    const mo = orders[0]
+    const cut = cutting(base).find((o) => o.item_code === 'pl8')!
     expect(orders.filter((o) => o.kind === 'Purchase').map((o) => o.item_code)).toEqual(['TSR200x100x4.0', 'pl12', 'pl10', 'pl8'])
-    expect(buyOf(base, 'pl8')).toMatchObject({ due_date: mo.start_date, start_date: '2027-01-31', peg: mo.id, supplier_code: 'S-1' })
+    expect(buyOf(base, 'pl8')).toMatchObject({ due_date: cut.start_date, start_date: '2027-01-31', peg: cut.id, supplier_code: 'S-1' })
   })
 
   it('released orders count as supply on the next run', () => {
     const released = runMrp(base).map((o) => ({ ...o, status: 'Released' as const }))
     expect(runMrp({ ...base, released })).toEqual([])
+  })
+
+  it('parts of a released cutting order are kept for its assembly, not reused by new demand', () => {
+    const released = runMrp(base).map((o) => ({ ...o, status: 'Released' as const }))
+    const more = { ...base, released, demand: [...base.demand, { ...base.demand[0], id: 'DEM-002', qty: 10 }] }
+    expect(assembly(more)).toMatchObject({ qty: 10 })
+    expect(cutting(more).map((c) => c.qty)).toEqual([30, 30, 10, 20]) // everything cut again for the 10
   })
 })
 
@@ -94,11 +123,12 @@ describe('multi-level BOM', () => {
       bom: [{ parent_code: 'FG-2', component_code: 'SA-1', qty_per: 2 }, { ...bom[2], parent_code: 'SA-1' }],
       demand: [{ id: 'D2', customer_name: 'Test', item_code: 'FG-2', qty: 10, due_date: '2027-02-15' }],
     }
-    const [sa, fg, buy] = runMrp(multi)
+    const [cut, sa, fg, buy] = runMrp(multi)
     expect([sa.item_code, sa.level, sa.qty, sa.peg]).toEqual(['SA-1', 1, 20, fg.id])
     expect([fg.item_code, fg.level]).toEqual(['FG-2', 0])
     expect(sa.due_date).toBe(fg.start_date)
-    expect(buy).toMatchObject({ item_code: 'pl12', qty: 20 * 51750, peg: sa.id })
+    expect([cut.operation, cut.item_code, cut.peg]).toEqual(['Cutting', 'pl12', sa.id])
+    expect(buy).toMatchObject({ item_code: 'pl12', qty: 20 * 51750, peg: cut.id })
   })
 })
 
