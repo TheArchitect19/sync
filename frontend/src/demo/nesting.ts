@@ -1,16 +1,36 @@
 // How raw material is bought (root CLAUDE.md §6.4). Pure: no state, no UI. All sizes in mm.
 // Only whole standard pieces are bought; what is left over goes to stock (and can be returned to the supplier).
-// Plates are bought by area: net area ÷ sheet area, rounded up to whole sheets.
+// Plates are bought by layout: each part is laid out on the sheet in a straight grid with no gap, and the
+// sheets each part needs are added up per material (the client's method, with a 0 mm gap).
 // Tubes and sections are bought by length: the real pieces are nested into whole standard bars.
 
 /** Rounds away float noise (103500 × 1.1 = 113850.00000000001). */
 export const clean = (n: number) => Math.round(n * 1e6) / 1e6
 
-/** Net area -> whole standard sheets (rounded up: never short). */
-export function sheetsFor(net: number, stdLength: number, stdWidth: number) {
-  const area = stdLength * stdWidth
-  const whole = Math.floor(clean(net / area))
-  return clean(net - whole * area) > 0 ? whole + 1 : whole // remainder checked in mm², not in sheets
+export interface PlatePart { part: string; length: number; width: number; pieces: number } // sizes include cut allowance
+export interface SheetLayout extends PlatePart { across: number; down: number; perSheet: number; sheets: number }
+
+/**
+ * Whole pieces on one sheet, no gap: a straight grid, tried both ways round; the better one wins.
+ * `across` runs along the sheet length, `down` along its width.
+ */
+export function gridFit(length: number, width: number, stdLength: number, stdWidth: number) {
+  const fit = (a: number, b: number) => ({ across: Math.floor(stdLength / a), down: Math.floor(stdWidth / b) })
+  const [x, y] = [fit(length, width), fit(width, length)]
+  return x.across * x.down >= y.across * y.down ? x : y
+}
+
+/**
+ * Sheets each part needs (pieces ÷ pieces per sheet) and their total for the material. The part-filled last
+ * sheets of different parts share sheets, so only the total is rounded up (by the caller, after stock).
+ */
+export function plateLayouts(parts: PlatePart[], stdLength: number, stdWidth: number) {
+  const layouts: SheetLayout[] = parts.map((p) => {
+    const { across, down } = gridFit(p.length, p.width, stdLength, stdWidth)
+    const perSheet = across * down
+    return { ...p, across, down, perSheet, sheets: perSheet ? p.pieces / perSheet : Infinity }
+  })
+  return { layouts, sheets: clean(layouts.reduce((n, l) => n + l.sheets, 0)) }
 }
 
 export interface Bar { length: number; cuts: number[]; stock: boolean } // stock = a bar already on hand

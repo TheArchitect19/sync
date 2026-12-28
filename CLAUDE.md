@@ -346,10 +346,12 @@ stock, and the client sends it back to the supplier with a purchase return (step
    (no width for a tube); `net per FG = landed` (the BOM's Wastage column is read but not used); **Actual** = net per FG × pieces still to cut.
    *Estimate* and *Scrap* stay empty until processing is built.
 4. **Raw material** is totalled per material over all production orders, then stock is used first. Width empty
-   or 1 = tube / section (by length, stock in mm); otherwise plate (by area, stock in mm²). Thickness only
+   or 1 = tube / section (by length, stock in mm); otherwise plate (by sheet, stock in mm²). Thickness only
    identifies the material; it is never converted.
-5. **Plates (by area):** all parts of one material together, no gap or margin: sheets = **net ÷ std area, rounded up**
-   to whole sheets. The leftover area goes to stock.
+5. **Plates (by sheet layout, 0 mm gap):** each part is laid out on the standard sheet in a straight grid of whole
+   pieces, both ways round, the better one wins (`across × down = per sheet`). Sheets per part = pieces ÷ per sheet;
+   the sheets of all parts of one material are added (part-filled last sheets share sheets), stock (mm²) counts as
+   part sheets, and the total is **rounded up** to whole sheets. The leftover area goes to stock.
 6. **Tubes (by length): nesting.** The real pieces (length + cut allowance) are packed longest first into
    standard bars (stock bars first). Only whole bars are bought; the offcut is shown and goes to stock.
 7. **Purchases:** one planned purchase per material, needed when the first production order using it starts,
@@ -389,8 +391,9 @@ sizes for one material, a sub-assembly with no rows below it, loops. Import is b
 - Standard sizes (client, 19-Dec-2026; per item later): plates 3000 × 1250 for pl8 / pl10 / pl12, tube 12000 mm (test value).
   Test suppliers: S-2001 plates (lead 10), S-2002 tube (lead 7). Stock 0.
 - Demand: `DEM-001` Apex Controls, SR130 × 500, due 15-Feb-2027.
-- Expected MRP result: 1 production order (500) and 4 purchases: pl12 14 × 3000×1250 (13.94 needed),
-  pl8 14 (13.8), pl10 1 (0.97), tube 181 × 12000 (offcut 17,500 mm). `mrp.test.ts` checks this.
+- Expected MRP result: 1 production order (500) and 4 purchases: pl12 15 × 3000×1250 (14.07 needed: pl2938 72 /
+  pl2939 132 / pl2941 150 per sheet), pl8 14 (13.89: 72 per sheet), pl10 1 (0.99: 506 per sheet), tube 181 × 12000
+  (offcut 17,500 mm). `mrp.test.ts` checks this. The client's own layout with a 3 mm gap gives 17 pl12 by the same method.
 - Customers, suppliers and every other name are invented. Never use real company data.
 
 ---

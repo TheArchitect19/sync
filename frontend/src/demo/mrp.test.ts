@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { runMrp, type BomLine, type Item, type MrpInput, type StockLine } from './mrp'
-import { nestLengths, sheetsFor } from './nesting'
+import { gridFit, nestLengths, plateLayouts } from './nesting'
 
 // The client's BOM template (SR130 beam, demand 500). Standard sizes: 3000 × 1250 plates, 12000 mm tube.
 const item = (code: string, item_type: 'Make' | 'Buy', uom = 'EA', std?: [number, number | null, number]): Item =>
@@ -45,18 +45,24 @@ describe('production order (client sheet: Planned Production Order)', () => {
 })
 
 describe('purchase (client sheet: Planned purchase order)', () => {
-  it('plates: all parts of one material together, net area ÷ sheet area rounded up to whole sheets', () => {
+  it('plates: each part laid out on the sheet with no gap, sheets added up per material, total rounded up', () => {
     const sheets = (code: string) => buyOf(base, code).buy!.map((b) => `${b.count} × ${b.width}×${b.length}`)
-    expect(buyOf(base, 'pl12').qty).toBe(52267500) // 13.94 sheets
-    expect(sheets('pl12')).toEqual(['14 × 1250×3000'])
-    expect(sheets('pl8')).toEqual(['14 × 1250×3000']) // 13.8 sheets
-    expect(sheets('pl10')).toEqual(['1 × 1250×3000']) // 0.97 sheet
+    const pl12 = buyOf(base, 'pl12')
+    expect(pl12.qty).toBe(52267500) // net area, unchanged
+    expect(pl12.layouts!.map((l) => [l.part, l.across, l.down, l.perSheet])).toEqual([
+      ['pl2938', 12, 6, 72], ['pl2939', 22, 6, 132], ['pl2941', 25, 6, 150],
+    ])
+    expect(pl12.sheets).toBeCloseTo(500 / 72 + 500 / 132 + 500 / 150, 6) // 14.07
+    expect(sheets('pl12')).toEqual(['15 × 1250×3000'])
+    expect(sheets('pl8')).toEqual(['14 × 1250×3000']) // 1000 ÷ 72 = 13.89
+    expect(sheets('pl10')).toEqual(['1 × 1250×3000']) // 500 ÷ 506 = 0.99
   })
 
-  it('plates: stock (total area) is used first', () => {
+  it('plates: stock (total area) counts as part sheets', () => {
     const pl12 = buyOf({ ...base, stock: [stock('pl12', 2 * 3750000)] }, 'pl12')
     expect(pl12).toMatchObject({ from_stock: 7500000, qty: 44767500 })
-    expect(pl12.buy!.map((b) => [b.count, b.width])).toEqual([[12, 1250]])
+    expect(pl12.sheets).toBeCloseTo(14.0657 - 2, 3)
+    expect(pl12.buy!.map((b) => [b.count, b.width])).toEqual([[13, 1250]])
   })
 
   it('tubes: real pieces nested into whole standard bars, offcut shown', () => {
@@ -97,10 +103,15 @@ describe('multi-level BOM', () => {
 })
 
 describe('nesting helpers', () => {
-  it('sheetsFor: whole sheets, any remainder rounds up', () => {
-    expect(sheetsFor(7500000, 3000, 1250)).toBe(2)
-    expect(sheetsFor(7500001, 3000, 1250)).toBe(3)
-    expect(sheetsFor(1, 3000, 1250)).toBe(1)
+  it('gridFit: whole pieces, no gap, the better way round', () => {
+    expect(gridFit(250, 207, 3000, 1250)).toEqual({ across: 12, down: 6 }) // 72, not 14 × 5 = 70
+    expect(gridFit(135, 54, 3000, 1250)).toEqual({ across: 22, down: 23 }) // 506, not 55 × 9 = 495
+    expect(gridFit(3000, 1250, 3000, 1250)).toEqual({ across: 1, down: 1 }) // exact fit, no gap
+  })
+
+  it('plateLayouts: sheets per part are added, not rounded per part', () => {
+    const { sheets } = plateLayouts([{ part: 'A', length: 1500, width: 1250, pieces: 1 }, { part: 'B', length: 1500, width: 1250, pieces: 1 }], 3000, 1250)
+    expect(sheets).toBe(1) // two half sheets share one sheet
   })
 
   it('nestLengths: uses stock bars first and keeps every piece whole', () => {
