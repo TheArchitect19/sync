@@ -43,7 +43,10 @@ export interface EntityDef {
   sections?: { title: string; fields: string[] }[] // General tab in groups (default: all fields in one)
   tiles?: TileDef[] // overview numbers above the tabs
   lines?: LinesDef[] // detail tabs; their sessions also fill the Related menu
-  actions?: { id: string; label: string }[] // status actions (api send); the API decides which apply to a row
+  actions?: { id: string; label: string; bulk?: false }[] // status actions (api send); the API decides which apply to a row
+  mrp?: true // planned by MRP: the list shows the out-of-date banner when MRP inputs changed
+  process?: { label: string; session: string }[] // Actions ▾ on the list: process steps that make or change these records
+  empty?: { text: string; session?: string; label?: string } // list with no rows: where they come from, and the session that makes them
 }
 
 const itemLink = (key: string, label: string): FieldDef => ({ key, label, type: 'link', link: 'item' })
@@ -59,6 +62,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Items',
     subtitle: 'Everything you make or buy, with unit and lead time.',
     source: 'items',
+    process: [{ label: 'Upload BOM', session: 'admin.data-import' }, { label: 'Bills of Material', session: 'master.bills-of-material' }],
     key: 'code',
     label: 'description',
     tiles: [
@@ -241,6 +245,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Stock lines',
     subtitle: 'Quantity on hand per item and warehouse.',
     source: 'v_stock',
+    process: [{ label: 'Upload stock', session: 'admin.data-import' }, { label: 'New transfer', session: 'wh.transfers' }],
     key: 'id',
     fields: [
       itemLink('item_code', 'Item'),
@@ -277,6 +282,9 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Production orders',
     subtitle: 'Firm production orders released from planned orders: an assembly order per BOM level and, before it, one cutting order per raw material. Transfer material brings what an order needs to the shop floor; completing cutting adds the cut parts there, completing assembly uses them and puts the made item in stock (finished goods in the FG store).',
     source: 'production_orders',
+    mrp: true,
+    process: [{ label: 'Run MRP', session: 'planning.mrp-run' }, { label: 'Review planned orders', session: 'planning.planned-orders' }],
+    empty: { text: 'Production orders are made when planned orders are released.', session: 'planning.planned-orders', label: 'Open Planned Orders' },
     key: 'order_no',
     label: 'description',
     lines: [
@@ -392,6 +400,9 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Sales orders',
     subtitle: 'What customers ordered: from an accepted quotation, a demand upload or entered directly. Every Confirmed order is demand MRP plans.',
     source: 'v_sales_orders',
+    mrp: true,
+    process: [{ label: 'Run MRP', session: 'planning.mrp-run' }, { label: 'Upload demand', session: 'admin.data-import' }],
+    empty: { text: 'A sales order is made when a quotation is accepted.', session: 'sales.quotations', label: 'Open Quotations' },
     key: 'no',
     label: 'customer_name',
     tiles: [
@@ -498,6 +509,9 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Purchase orders',
     subtitle: 'Orders released from MRP: one per supplier, a line per standard size (only whole pieces are bought). Open one to download it as PDF.',
     source: 'purchase_orders',
+    mrp: true,
+    process: [{ label: 'Run MRP', session: 'planning.mrp-run' }, { label: 'Review planned orders', session: 'planning.planned-orders' }],
+    empty: { text: 'Purchase orders are made when MRP purchases are released, one per supplier.', session: 'planning.planned-orders', label: 'Open Planned Orders' },
     key: 'order_no',
     label: 'supplier_name',
     lines: [
@@ -509,7 +523,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     ],
     actions: [
       { id: 'receive', label: 'Receive (GRN)' }, { id: 'invoice', label: 'Enter supplier invoice' }, { id: 'return', label: 'Return leftover' },
-      { id: 'pdf', label: 'Download PDF' },
+      { id: 'pdf', label: 'Download PDF', bulk: false },
     ],
     fields: [
       { key: 'order_no', label: 'Order' },
@@ -551,6 +565,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Purchase returns',
     subtitle: 'Leftover material sent back to the supplier. Made from a received purchase order with "Return leftover"; "Send back" takes it out of stock.',
     source: 'purchase_returns',
+    empty: { text: 'A return is made by Return leftover on a received purchase order, or by rejecting pieces in inspection.', session: 'proc.purchase-orders', label: 'Open Purchase Orders' },
     key: 'order_no',
     label: 'supplier_name',
     lines: [{ title: 'Lines', entity: 'purchase_return_line', field: 'order_no' }],
@@ -603,6 +618,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Goods receipts',
     subtitle: 'Deliveries received from suppliers against purchase orders (GRN). With inspection, the material waits In inspection until it is accepted; without, it is available at once.',
     source: 'v_goods_receipts',
+    empty: { text: 'A goods receipt is posted with Receive (GRN) on a released purchase order.', session: 'proc.purchase-orders', label: 'Open Purchase Orders' },
     key: 'no',
     label: 'supplier_name',
     tiles: [
@@ -630,6 +646,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Inspections',
     subtitle: 'Incoming inspection of received material, in standard pieces. Accepted pieces become available; rejected pieces go back to the supplier on a purchase return.',
     source: 'inspections',
+    empty: { text: 'Inspections open when a goods receipt is posted with Inspection required.', session: 'proc.purchase-orders', label: 'Open Purchase Orders' },
     key: 'no',
     label: 'description',
     actions: [{ id: 'inspect', label: 'Record result' }],
@@ -654,6 +671,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Stock movements',
     subtitle: 'Every change to stock, newest first: goods receipts, inspection results, issues to production, production receipts, returns and uploads.',
     source: 'stock_movements',
+    empty: { text: 'Every receipt, inspection, transfer, issue and return is logged here.', session: 'proc.purchase-orders', label: 'Open Purchase Orders' },
     key: 'id',
     fields: [
       { key: 'date', label: 'Date', type: 'date' },
@@ -674,6 +692,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Transfers',
     subtitle: 'Stock moved between warehouses, posted at once. Use "Transfer material" on a production order to bring what it needs to the shop floor, or Move stock for anything else.',
     source: 'transfers',
+    empty: { text: 'Transfers are made by Transfer material on a production order, or added here.', session: 'mfg.production-orders', label: 'Open Production Orders' },
     key: 'no',
     label: 'materials',
     lines: [
@@ -741,6 +760,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Sales invoices',
     subtitle: 'Posted from a sales order (Invoice and ship): the goods leave the FG store with it. GST: CGST + SGST when the customer is in the company state, otherwise IGST.',
     source: 'sales_invoices',
+    empty: { text: 'A sales invoice is posted with Invoice and ship on a confirmed sales order.', session: 'sales.sales-orders', label: 'Open Sales Orders' },
     key: 'no',
     label: 'party_name',
     lines: [{ title: 'Lines', entity: 'sales_invoice_line', field: 'invoice_no' }, { title: 'Receipts', entity: 'receipt', field: 'invoice_no' }],
@@ -792,6 +812,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Purchase invoices',
     subtitle: 'Supplier invoices for received purchase orders, checked against the PO price and the pieces accepted at the goods receipt. One that does not match is Blocked until released.',
     source: 'purchase_invoices',
+    empty: { text: 'A purchase invoice is entered with Enter supplier invoice on a received purchase order.', session: 'proc.purchase-orders', label: 'Open Purchase Orders' },
     key: 'no',
     label: 'party_name',
     lines: [{ title: 'Lines and match', entity: 'purchase_invoice_line', field: 'invoice_no' }, { title: 'Payments', entity: 'payment', field: 'invoice_no' }],
@@ -894,6 +915,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Journal entries',
     subtitle: 'Posted automatically: sales invoice Dr receivables / Cr sales and output GST; purchase invoice Dr purchases and input GST / Cr payables; receipt Dr bank / Cr receivables; payment Dr payables / Cr bank.',
     source: 'journal_entries',
+    empty: { text: 'Journal entries follow from invoices, receipts and payments.', session: 'inv.sales-invoices', label: 'Open Sales Invoices' },
     key: 'no',
     label: 'party_name',
     lines: [{ title: 'Lines', entity: 'journal_line', field: 'entry_no' }],
@@ -1006,6 +1028,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Receipts',
     subtitle: 'Money received from customers, recorded on a sales invoice (Record receipt). Each posts Dr bank / Cr receivables.',
     source: 'receipts',
+    empty: { text: 'Receipts are recorded with Record receipt on a sales invoice.', session: 'inv.sales-invoices', label: 'Open Sales Invoices' },
     key: 'no',
     label: 'party_name',
     fields: [
@@ -1022,6 +1045,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Payments',
     subtitle: 'Money paid to suppliers, recorded on a purchase invoice that is not blocked (Pay). Each posts Dr payables / Cr bank.',
     source: 'payments',
+    empty: { text: 'Payments are made with Pay on a purchase invoice.', session: 'inv.purchase-invoices', label: 'Open Purchase Invoices' },
     key: 'no',
     label: 'party_name',
     fields: [
@@ -1105,6 +1129,7 @@ export const ENTITIES: Record<string, EntityDef> = {
     plural: 'Approval requests',
     subtitle: 'Documents waiting for a decision. Approve releases the purchase order; Reject sends its lines back to Planned Orders.',
     source: 'approval_requests',
+    empty: { text: 'A request opens when a purchase order above an approval limit is released.', session: 'admin.approval-rules', label: 'Open Approval Rules' },
     key: 'no',
     label: 'doc_no',
     actions: [{ id: 'approve', label: 'Approve' }, { id: 'reject', label: 'Reject' }],

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardHeader, DataState, PageHeader } from '@/components/ui/page'
 import { toast } from '@/components/ui/toast'
 import { cn } from '@/lib/cn'
-import { StaleBanner } from './parts'
+import { StaleBanner } from '@/components/ui/stale-banner'
 
 const PHASES = ['Reading demand', 'Exploding bills of material', 'Netting against inventory', 'Offsetting lead times', 'Creating planned orders']
 const STEP_MS = 400

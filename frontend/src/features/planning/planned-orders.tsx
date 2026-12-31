@@ -9,9 +9,11 @@ import { Button } from '@/components/ui/button'
 import { DataGrid } from '@/components/ui/data-grid'
 import { DataState, Empty, PageHeader } from '@/components/ui/page'
 import { toast } from '@/components/ui/toast'
+import { Chips } from '@/components/ui/chips'
 import { SearchBox } from '@/sessions/list-session'
 import { cn } from '@/lib/cn'
-import { ItemCell, KindTag, OrderStatus, StaleBanner, buyText } from './parts'
+import { ItemCell, KindTag, OrderStatus, buyText } from './parts'
+import { StaleBanner } from '@/components/ui/stale-banner'
 import { OrderPanel } from './order-panel'
 
 type Chip = 'all' | 'Production' | 'Purchase' | 'exceptions' | 'released'
@@ -96,22 +98,11 @@ export function PlannedOrders() {
           ) : (
             <div className="flex min-h-12 flex-wrap items-center gap-2 border-b border-line2 px-3 py-2">
               <SearchBox value={q} onChange={setQ} placeholder="Search order, item, description, demand…" />
-              {CHIPS.map(([id, label]) => {
-                const n = s.orders.filter((o) => matches(o, id)).length
-                return (
-                  <button
-                    key={id}
-                    onClick={() => setChip(id)}
-                    className={cn(
-                      'inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium',
-                      chip === id ? 'border-ink bg-ink text-white' : 'border-line bg-surface text-muted',
-                    )}
-                  >
-                    {label}
-                    <b className={cn('rounded-full px-1.5', chip === id ? 'bg-white/20' : id === 'exceptions' && n ? 'bg-bad-soft text-bad' : 'bg-canvas text-ink')}>{n}</b>
-                  </button>
-                )
-              })}
+              <Chips
+                chips={CHIPS.map(([id, label]) => ({ id, label, count: s.orders.filter((o) => matches(o, id)).length, bad: id === 'exceptions' }))}
+                value={chip}
+                onChange={(id) => setChip(id as Chip)}
+              />
               <span className="ml-auto text-xs text-faint">Tick rows to release several at once</span>
             </div>
           )}
