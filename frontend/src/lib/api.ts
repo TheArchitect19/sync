@@ -19,6 +19,9 @@ export const send = (source: string, row: Row, action: string, values?: Record<s
 export const actionForm = (source: string, row: Row, action: string) =>
   PLANNING_SOURCES.has(source) ? planningActionForm(source, row, action) : undefined
 
+/** Why the last MRP run is out of date (inputs changed since), or null when it is current. */
+export const useMrpStale = (enabled = true) => usePlanning(enabled).stale
+
 /** The form for adding a record to a source, or undefined when the source cannot be added to. `create` returns the new key. */
 export type { CreateForm }
 export function useCreateForm(source: string): CreateForm | undefined {

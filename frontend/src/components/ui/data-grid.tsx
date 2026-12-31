@@ -49,13 +49,14 @@ interface GridProps<T> {
   selection?: { selected: Set<string>; onChange: (next: Set<string>) => void; canSelect?: (row: T) => boolean }
   focused?: string | null
   onRowClick?: (row: T) => void
+  onRowDoubleClick?: (row: T) => void
   dim?: (row: T) => boolean
   /** No sorting or filter row (row order matters, e.g. a BOM tree). */
   plain?: boolean
 }
 
 /** The one grid (root CLAUDE.md §3.5): click a header to sort, type in the filter row to filter. */
-export function DataGrid<T extends object>({ fields, rows, rowKey, selection, focused, onRowClick, dim, plain }: GridProps<T>) {
+export function DataGrid<T extends object>({ fields, rows, rowKey, selection, focused, onRowClick, onRowDoubleClick, dim, plain }: GridProps<T>) {
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null)
   const [filters, setFilters] = useState<Record<string, string>>({})
   const keyOf = (r: T) => String(valueOf(r, rowKey))
@@ -125,6 +126,7 @@ export function DataGrid<T extends object>({ fields, rows, rowKey, selection, fo
                 <tr
                   key={k}
                   onClick={() => onRowClick?.(r)}
+                  onDoubleClick={() => onRowDoubleClick?.(r)}
                   className={cn(
                     onRowClick && 'cursor-pointer',
                     picked ? 'bg-accent-soft' : focused === k ? 'bg-[#eef3ff]' : 'hover:bg-[#f7f9fd]',
@@ -137,7 +139,7 @@ export function DataGrid<T extends object>({ fields, rows, rowKey, selection, fo
                     </td>
                   )}
                   {fields.map((f, i) => (
-                    <td key={f.key} className={cn('whitespace-nowrap border-b border-line2 px-3 py-1', right(f as FieldDef<never>) && 'text-right', i === 0 && 'font-semibold')}>
+                    <td key={f.key} className={cn('whitespace-nowrap border-b border-line2 px-3 py-1', right(f as FieldDef<never>) && 'text-right', i === 0 && 'font-semibold', i === 0 && !selection && focused === k && 'shadow-[inset_3px_0_0_var(--color-accent)]')}>
                       <Cell field={f} row={r} />
                     </td>
                   ))}
